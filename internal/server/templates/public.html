@@ -1,0 +1,45 @@
+{{define "body"}}
+{{with .Data}}
+<section class="box">
+  <h2>Publish to GitHub</h2>
+  <p>{{if .GitHub}}To <a href="{{.GitHub}}">{{.GitHub}}</a>.{{else}}No GitHub address yet: set <code>github</code> in the rules below.{{end}}
+  {{if not .HasToken}}<br><span class="warn">No GitHub token yet: add one under <a href="/settings#github">Settings</a>.</span>{{end}}</p>
+  <p class="muted">{{.Base}}{{if .Pushed}} Last pushed: <code>{{short .Pushed}}</code>.{{end}}</p>
+  {{if .Message}}<p class="{{if .Result}}{{if .Result.Findings}}error{{end}}{{end}}">{{.Message}}</p>{{end}}
+  {{if .Differs}}
+    <p>The first public commit would change GitHub's copy like this:</p>
+    <pre class="code">{{.DiffStat}}</pre>
+    <form method="post" action="/p/{{esc $.Project}}/public/lineup" data-confirm="Line up GitHub with this project? The next publish adds one commit with these changes."><button>Line up with GitHub</button></form>
+  {{end}}
+  {{if .Result}}{{if .Result.Findings}}
+  <table class="list">
+  <thead><tr><th>Where</th><th>What</th><th>Commit</th><th></th></tr></thead>
+  <tbody>
+  {{range .Result.Findings}}
+  <tr><td><code>{{.Path}}{{if .Line}}:{{.Line}}{{end}}</code></td><td>{{.Kind}}</td><td><code>{{short .Commit}}</code></td>
+  <td><form method="post" action="/p/{{esc $.Project}}/public/allow" data-confirm="Allow this one? It will be published as it is."><input type="hidden" name="key" value="{{.Key}}"><button class="quiet">Allow this one</button></form></td></tr>
+  {{end}}
+  </tbody></table>
+  <p class="muted">Fix a finding in the project (a checkout or the share), or allow it. Allowed findings are kept in <code>.projectvault-allow</code>, which is never public.</p>
+  {{end}}{{end}}
+  <div class="row">
+    <a class="button quiet" href="?check=1">Check now</a>
+    <form method="post" action="/p/{{esc $.Project}}/public/publish"><button>Publish</button></form>
+  </div>
+</section>
+
+<section class="box">
+  <h2>Public rules</h2>
+  <p class="muted">Paths that never go public, in <code>.gitignore</code> style. Always private as well: <code>.projectvault.toml</code>, <code>.env</code>, <code>*.key</code>, SSH keys. Rules count from the commit they're saved in; what's already on GitHub stays in its history.</p>
+  <form method="post" action="/p/{{esc $.Project}}/public/rules" class="stack">
+    <textarea name="rules" rows="10" spellcheck="false">{{.Rules}}</textarea>
+    <button>Save rules</button>
+  </form>
+</section>
+
+<details class="box">
+  <summary>What would be public ({{len .Files}} files in the project)</summary>
+  <ul class="paths">{{range .Files}}<li{{if .Private}} class="private"{{end}}><code>{{.Path}}</code>{{if .Private}} <span class="chip private">never public</span>{{end}}</li>{{end}}</ul>
+</details>
+{{end}}
+{{end}}

@@ -1,0 +1,10 @@
+{{define "body"}}
+<section class="narrow">
+<h1>Sign in</h1>
+<form method="post" action="/signin" class="stack">
+  <input type="hidden" name="next" value="{{.Data}}">
+  <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus></label>
+  <button>Sign in</button>
+</form>
+</section>
+{{end}}

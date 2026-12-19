@@ -1,0 +1,224 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pingpongshow/projectvault/internal/gitx"
+	"github.com/pingpongshow/projectvault/internal/store"
+	"github.com/pingpongshow/projectvault/internal/vault"
+)
+
+type env struct {
+	t     *testing.T
+	srv   *Server
+	ts    *httptest.Server
+	token string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	store.Iterations = 1000
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.New(filepath.Join(dir, "projects"), st, "Server", "server@example.invalid")
+	s := New(v)
+	ts := httptest.NewServer(s)
+	t.Cleanup(ts.Close)
+	e := &env{t: t, srv: s, ts: ts}
+	// Sign a device in the way pvault does.
+	var start struct{ Code, Secret string }
+	e.call("POST", "/api/device/start", "", map[string]string{"name": "MacBook"}, &start, 200)
+	var waiting map[string]string
+	e.call("POST", "/api/device/poll", "", map[string]string{"secret": start.Secret}, &waiting, 202)
+	if err := s.ApproveDevice(start.Code); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	e.call("POST", "/api/device/poll", "", map[string]string{"secret": start.Secret}, &got, 200)
+	e.token = got["token"]
+	e.call("POST", "/api/device/poll", "", map[string]string{"secret": start.Secret}, nil, 404) // only once
+	return e
+}
+
+func (e *env) call(method, path, token string, in, out any, want int) {
+	e.t.Helper()
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.ts.URL+path, body)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		e.t.Fatalf("%s %s: %d, want %d: %s", method, path, resp.StatusCode, want, b)
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			e.t.Fatalf("%s: %v", b, err)
+		}
+	}
+}
+
+func (e *env) git(dir string, args ...string) (string, error) {
+	r := gitx.Repo{Dir: dir}.With(append(gitx.Identity("Me", "me@example.invalid"),
+		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=http.extraHeader", "GIT_CONFIG_VALUE_1=Authorization: Bearer "+e.token)...)
+	return r.Line(args...)
+}
+
+func TestAPIAuth(t *testing.T) {
+	e := newEnv(t)
+	e.call("GET", "/api/projects", "", nil, nil, 401)
+	e.call("GET", "/api/projects", "pvt_wrong", nil, nil, 401)
+	var who map[string]string
+	e.call("GET", "/api/whoami", e.token, nil, &who, 200)
+	if who["device"] != "MacBook" {
+		t.Fatal(who)
+	}
+	e.call("POST", "/api/projects", e.token, map[string]string{"name": "../x"}, nil, 400)
+	e.call("POST", "/api/projects", e.token, map[string]string{"name": "demo"}, nil, 201)
+	e.call("POST", "/api/projects", e.token, map[string]string{"name": "demo"}, nil, 409)
+	e.call("GET", "/api/projects/nope", e.token, nil, nil, 404)
+}
+
+// Checkout over HTTP, return, and the push guard: main can't be pushed, handed
+// back work can't be deleted or replaced.
+func TestGitOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	e.call("POST", "/api/projects", e.token, map[string]string{"name": "demo"}, nil, 201)
+	srvDir := filepath.Join(e.srv.V.Root, "demo")
+	os.WriteFile(filepath.Join(srvDir, "a.txt"), []byte("a\n"), 0o644)
+	if _, err := e.srv.V.SaveVersion("demo", "Start"); err != nil {
+		t.Fatal(err)
+	}
+	var co struct {
+		Checkout store.Checkout
+		Ref      string
+		GitURL   string `json:"git_url"`
+	}
+	e.call("POST", "/api/projects/demo/checkouts", e.token, map[string]string{"folder": "/tmp/x"}, &co, 201)
+
+	local := filepath.Join(t.TempDir(), "demo")
+	// Without the token git is refused.
+	if _, err := (gitx.Repo{Dir: "/"}).Run(nil, "clone", "-q", e.ts.URL+co.GitURL, local+"-no"); err == nil {
+		t.Fatal("clone without token worked")
+	}
+	if _, err := e.git("/", "clone", "-q", e.ts.URL+co.GitURL, local); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(local, "b.txt"), []byte("b\n"), 0o644)
+	e.git(local, "add", "-A")
+	e.git(local, "commit", "-q", "-m", "b")
+	if _, err := e.git(local, "push", "-q", "origin", "HEAD:main"); err == nil {
+		t.Fatal("push to main accepted")
+	}
+	if _, err := e.git(local, "push", "-q", "origin", "HEAD:refs/heads/other"); err == nil {
+		t.Fatal("push to a branch accepted")
+	}
+	if _, err := e.git(local, "push", "-q", "origin", "HEAD:"+co.Ref); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.git(local, "push", "-q", "origin", ":"+co.Ref); err == nil {
+		t.Fatal("delete accepted")
+	}
+	e.git(local, "commit", "-q", "--amend", "-m", "rewritten")
+	if _, err := e.git(local, "push", "-q", "-f", "origin", "HEAD:"+co.Ref); err == nil {
+		t.Fatal("forced replace accepted")
+	}
+	e.git(local, "reset", "-q", "--hard", "origin/main")
+	e.git(local, "fetch", "-q", "origin", co.Ref)
+	e.git(local, "reset", "-q", "--hard", "FETCH_HEAD")
+
+	var info checkoutInfo
+	e.call("GET", "/api/checkouts/"+co.Checkout.ID, e.token, nil, &info, 200)
+	if info.State != "open" || info.ServerAhead != 0 {
+		t.Fatalf("%+v", info)
+	}
+	var res vault.ReturnResult
+	e.call("POST", "/api/checkouts/"+co.Checkout.ID+"/return", e.token, nil, &res, 200)
+	if res.State != "returned" {
+		t.Fatal(res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(srvDir, "b.txt")); string(b) != "b\n" {
+		t.Fatal("not on server")
+	}
+}
+
+func TestUIAuthAndPages(t *testing.T) {
+	e := newEnv(t)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	get := func(p string, want int, has string) {
+		t.Helper()
+		resp, err := c.Get(e.ts.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != want || !strings.Contains(string(b), has) {
+			t.Fatalf("GET %s: %d %q…", p, resp.StatusCode, string(b)[:min(len(b), 300)])
+		}
+	}
+	post := func(p string, form url.Values, origin string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("POST", e.ts.URL+p, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	get("/", 200, "Welcome to ProjectVault") // redirected to setup
+	post("/setup", url.Values{"password": {"short"}, "again": {"short"}}, "")
+	get("/", 200, "Welcome")
+	post("/setup", url.Values{"password": {"long enough pw"}, "again": {"long enough pw"}}, "")
+	get("/", 200, "No projects yet")
+	// A form from another site is refused.
+	if resp := post("/new", url.Values{"name": {"evil"}}, "http://elsewhere.example"); resp.StatusCode != 403 {
+		t.Fatal("cross-site post", resp.StatusCode)
+	}
+	post("/new", url.Values{"name": {"demo"}}, e.ts.URL)
+	srvDir := filepath.Join(e.srv.V.Root, "demo")
+	os.WriteFile(filepath.Join(srvDir, "PLAN.md"), []byte("plan <b>\n"), 0o644)
+	os.WriteFile(filepath.Join(srvDir, "main.go"), []byte("package main\n"), 0o644)
+	get("/p/demo/changes", 200, "PLAN.md")
+	post("/p/demo/changes", url.Values{"message": {"First"}}, "")
+	get("/p/demo/history", 200, "First")
+	get("/p/demo", 200, "main.go")
+	get("/p/demo/files/main/PLAN.md", 200, "plan &lt;b&gt;")
+	post("/p/demo/public/rules", url.Values{"rules": {"[public]\ngithub = \"\"\nnever = [\"PLAN.md\"]\n"}}, "")
+	get("/p/demo/public", 200, "never public")
+	get("/p/demo/checkouts", 200, "Not checked out anywhere")
+	get("/p/demo/work", 200, "pvault checkout demo")
+	get("/settings", 200, "MacBook")
+	get("/p/nope", 404, "")
+	// Signed out: pages send you to sign in.
+	post("/signout", nil, "")
+	get("/p/demo", 200, "Sign in")
+}

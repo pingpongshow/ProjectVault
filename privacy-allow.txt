@@ -1,0 +1,18 @@
+# Text that looks private but has been checked by hand. One exact match per line.
+# The public GitHub identity every commit uses:
+238887038+pingpongshow@users.noreply.github.com
+238887038+pingpongshow@users.noreply
+# Invented addresses in tests:
+1+x@users.noreply.github.com
+1+x@users.noreply
+bot@example.invalid
+me@example.invalid
+me@example.org
+owner@example.invalid
+server@example.invalid
+tester@example.invalid
+web@example.invalid
+10.0.0.5
+192.168.1.20
+# The app's icon, drawn for the project:
+packaging/projectvault.png

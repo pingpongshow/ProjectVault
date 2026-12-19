@@ -1,0 +1,39 @@
+{{define "body"}}
+{{with .Data}}
+<h2>Open</h2>
+{{if not .Open}}<p class="muted">Not checked out anywhere.</p>{{end}}
+{{range .Open}}
+<section class="box{{if eq .State "conflict"}} bad{{end}}">
+  <p><b>{{.Device}}</b> · since {{ago .Started}} · last heard {{ago .LastSeen}} · from <code>{{short .Base}}</code>{{if .Folder}} · <code>{{.Folder}}</code>{{end}}</p>
+  {{if eq .State "conflict"}}
+    <p><b>Conflict.</b> It was handed back, but the server changed the same places meanwhile. The work is kept here; <code>main</code> didn't move.</p>
+    <p>Both changed: {{range $i, $f := .Conflicts}}{{if $i}}, {{end}}<code>{{$f}}</code>{{end}}</p>
+    <p>On {{.Device}}: <code>pvault sync</code>, fix the files, <code>pvault return</code>.</p>
+    <details><summary>Server vs. handed back</summary>
+    <pre class="diff">{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre></details>
+  {{end}}
+  <div class="row">
+    {{if .Handed}}<form method="post" action="/p/{{esc $.Project}}/checkouts/{{.ID}}/branch"><button>Keep as a branch</button></form>{{end}}
+    <form method="post" action="/p/{{esc $.Project}}/checkouts/{{.ID}}/end" data-confirm="End this checkout? Work not handed back stays only on {{.Device}}."><button class="quiet">End this checkout</button></form>
+  </div>
+</section>
+{{end}}
+<h2>Past</h2>
+{{if not .Past}}<p class="muted">None.</p>{{end}}
+<table class="list">
+<tbody>
+{{range .Past}}
+<tr>
+  <td>{{.Device}}</td>
+  <td>{{if eq .State "returned"}}Returned{{else}}<b>Ended, not merged</b>{{end}}</td>
+  <td class="muted">{{ago .Started}} → {{ago .Closed}}</td>
+  <td>{{if .Merged}}<a href="/p/{{esc $.Project}}/commit/{{.Merged}}"><code>{{short .Merged}}</code></a>{{end}}
+      {{if .Branch}}branch <code>{{.Branch}}</code>{{end}}</td>
+  <td>{{if and (eq .State "ended") .Handed (not .Branch)}}<form method="post" action="/p/{{esc $.Project}}/checkouts/{{.ID}}/branch"><button class="quiet">Keep as a branch</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}

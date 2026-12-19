@@ -1,0 +1,82 @@
+# ProjectVault
+
+Keeps your software projects on your own server, with their whole history, private
+files included, and publishes a filtered copy to GitHub.
+
+- **One app.** A web page, git over HTTP and publishing, on one port. git does the
+  storing; ProjectVault is a thin layer on top. No forge: no pull requests,
+  issues, CI or user accounts.
+- **Plain folders.** Each project is a normal git working tree in
+  `/data/projects/<name>`. Plans, notes and private tools are committed too, so
+  they have history.
+- **Three ways to work:** edit the folder over a network share; check a project out
+  to a computer with `pvault` and put it back; or use plain git.
+- **Publishing that leaves things out.** Per-project rules name the paths that
+  never go public. The same history always gives the same public commits, so
+  GitHub only ever gets fast-forward pushes. A check before each push looks for
+  keys, tokens, addresses, emails and your own private words.
+
+## Run it
+
+```sh
+docker run -d --name projectvault -p 7700:7700 -v /mnt/docker/projectvault:/data \
+  --user 99:100 ghcr.io/pingpongshow/projectvault:latest
+```
+
+Open `http://<server>:7700/`; the first visit sets the password. On ArkNAS it is
+an app in the list; `packaging/projectvault.toml` is its entry.
+
+| Setting | Default | |
+|---|---|---|
+| `PV_DATA` | `/data` | projects in `projects/`, the app's state in `projectvault.json` |
+| `PV_LISTEN` | `:7700` | |
+| `PV_PUBLISH_NAME`, `PV_PUBLISH_EMAIL` | the GitHub noreply identity | on every public commit and the server's own commits |
+| `PV_SHARE_URL` | | where the projects folder is on the network, shown on each project's page |
+
+## pvault
+
+The command-line tool for computers that check projects out. Builds for macOS,
+Linux and Windows are served by the app at `/download/`.
+
+```
+pvault login http://server:7700     # approve the code under Settings, Devices
+pvault list
+pvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set otherwise
+pvault status
+pvault sync                         # take the server's changes in
+pvault return [-m msg] [--keep]     # hand the work back; the local copy is removed
+pvault publish [name] [--dry-run]
+pvault open [name]
+pvault config [key [value]]         # server, device, folder
+```
+
+Every command takes `--json`. Exit codes: 0 done, 1 error, 2 refused (a conflict,
+the check found something).
+
+Several computers may have a project at once. Each return is merged on the
+server. If the same lines changed, the return is refused, the work is kept on the
+server, and `pvault sync` brings the conflict to the computer to resolve. Nothing
+handed back is ever deleted or replaced.
+
+## Public rules
+
+`.projectvault.toml` in each project (never public itself):
+
+```toml
+[public]
+github = "https://github.com/you/project"
+branch = "main"
+never = ["PLAN.md", "planning/", "private/", "notes/"]
+```
+
+Paths are in `.gitignore` style. `.env`, `*.key` and SSH keys are always left out;
+`!name` brings one back. The API is in [docs/api.md](docs/api.md).
+
+## Build
+
+```sh
+go test ./...
+go build ./cmd/projectvault ./cmd/pvault
+```
+
+Needs git 2.38 or newer on the server.

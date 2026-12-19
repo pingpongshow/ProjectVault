@@ -1,0 +1,37 @@
+# Draft entry for the ArkNAS app list (apps/projectvault.toml). Not offered
+# there until the owner agrees.
+title = "ProjectVault"
+kind = "Server"
+about = "Keeps your software projects on the server with their full history, private files included, and publishes a filtered copy to GitHub. Computers check projects out and put them back with the pvault command."
+note = "The projects live in this app's own folder, so the Docker backup keeps them. To edit them over the network, switch on SMB for its folder under Shares, Docker. The first visit to its page sets the password."
+maker = "pingpongshow"
+licence = "MIT"
+source = "https://github.com/pingpongshow/ProjectVault"
+
+[app]
+image = "ghcr.io/pingpongshow/projectvault:latest"
+web = "http://[IP]:[PORT:7700]/"
+user = "99:100"
+[app.pages]
+project = "https://github.com/pingpongshow/ProjectVault"
+[[app.ports]]
+outside = 7700
+inside = 7700
+protocol = "tcp"
+title = "Web page, API and git"
+[[app.folders]]
+outside = "{data}"
+inside = "/data"
+title = "Projects and its own settings"
+advanced = true
+[[app.variables]]
+name = "PV_SHARE_URL"
+value = ""
+title = "Network address of the projects folder, shown on each project's page"
+usual = "smb://{host}/projectvault/projects"
+advanced = true
+[[app.variables]]
+name = "TZ"
+value = "{zone}"
+title = "Time zone"
+advanced = true

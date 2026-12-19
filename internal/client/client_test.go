@@ -1,0 +1,630 @@
+package client
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pingpongshow/projectvault/internal/gitx"
+	"github.com/pingpongshow/projectvault/internal/server"
+	"github.com/pingpongshow/projectvault/internal/store"
+	"github.com/pingpongshow/projectvault/internal/vault"
+)
+
+func TestMain(m *testing.M) {
+	// Keep the user's own git settings out of the tests; git here runs with
+	// an identity from the environment and an empty global config.
+	tmp, err := os.MkdirTemp("", "pvault-test-")
+	if err != nil {
+		panic(err)
+	}
+	global := filepath.Join(tmp, "gitconfig")
+	_ = os.WriteFile(global, []byte("[init]\n\tdefaultBranch = main\n"), 0o600)
+	for k, v := range map[string]string{
+		"GIT_CONFIG_GLOBAL":   global,
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME":     "Tester", "GIT_AUTHOR_EMAIL": "tester@example.invalid",
+		"GIT_COMMITTER_NAME": "Tester", "GIT_COMMITTER_EMAIL": "tester@example.invalid",
+		"PVAULT_CONFIG_DIR": filepath.Join(tmp, "unused-config"),
+	} {
+		os.Setenv(k, v)
+	}
+	code := m.Run()
+	os.RemoveAll(tmp)
+	os.Exit(code)
+}
+
+type env struct {
+	srv *server.Server
+	hs  *httptest.Server
+	v   *vault.Vault
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.New(filepath.Join(dir, "projects"), st, "Server", "server@example.invalid")
+	srv := server.New(v)
+	hs := httptest.NewServer(srv)
+	t.Cleanup(hs.Close)
+	return &env{srv: srv, hs: hs, v: v}
+}
+
+// project makes a project on the server with a few files.
+func (e *env) project(t *testing.T, name string) string {
+	t.Helper()
+	if err := e.v.Create(name); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(e.v.Root, name)
+	write(t, dir, "a.txt", "one\ntwo\nthree\n")
+	write(t, dir, ".gitignore", "*.log\n")
+	if _, err := e.v.SaveVersion(name, "Start"); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// computer signs a new "computer" in, approving its code as the owner would.
+func (e *env) computer(t *testing.T, device string) (*Client, *bytes.Buffer) {
+	t.Helper()
+	cfgDir := filepath.Join(t.TempDir(), "config")
+	var out bytes.Buffer
+	c := &Client{
+		ConfigDir: cfgDir,
+		Config:    Config{Folder: filepath.Join(t.TempDir(), "ProjectVault")},
+		Tokens:    FileTokens{Path: filepath.Join(cfgDir, "token")},
+		Out:       &out,
+		Dir:       t.TempDir(),
+		PollEvery: 20 * time.Millisecond,
+		PollFor:   10 * time.Second,
+	}
+	done := make(chan error, 1)
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			code := ""
+			e.srv.Store.View(func(st *store.State) {
+				for _, p := range st.Pending {
+					if p.Name == device && p.Token == "" {
+						code = p.Code
+					}
+				}
+			})
+			if code != "" {
+				done <- e.srv.ApproveDevice(code)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		done <- errors.New("no pending sign-in showed up")
+	}()
+	res, err := c.Login(e.hs.URL, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if res.Device != device {
+		t.Fatalf("signed in as %q", res.Device)
+	}
+	return c, &out
+}
+
+func write(t *testing.T, dir, name, text string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// checkout checks name out and points the client at the folder.
+func checkout(t *testing.T, c *Client, name string) *CheckoutResult {
+	t.Helper()
+	res, err := c.Checkout(name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Dir = res.Dir
+	return res
+}
+
+func serverRepo(e *env, name string) gitx.Repo { return gitx.Repo{Dir: filepath.Join(e.v.Root, name)} }
+
+func checkoutState(e *env, id string) string {
+	var s string
+	e.srv.Store.View(func(st *store.State) {
+		if c := st.FindCheckout(id); c != nil {
+			s = c.State
+		}
+	})
+	return s
+}
+
+func TestLogin(t *testing.T) {
+	e := newEnv(t)
+	c, out := e.computer(t, "MacBook")
+	if !strings.Contains(out.String(), "Approve code ") || !strings.Contains(out.String(), e.hs.URL+"/settings#devices") {
+		t.Fatalf("output: %q", out.String())
+	}
+	tok, err := c.Tokens.Get(e.hs.URL)
+	if err != nil || !strings.HasPrefix(tok, "pvt_") {
+		t.Fatalf("token %v", err)
+	}
+	if strings.Contains(out.String(), tok) {
+		t.Fatal("token printed")
+	}
+	fi, err := os.Stat(filepath.Join(c.ConfigDir, "token"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatal("token file", fi.Mode(), err)
+	}
+	cfg, err := LoadConfig(c.ConfigDir)
+	if err != nil || cfg.Server != e.hs.URL || cfg.Device != "MacBook" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(c.ConfigDir, "config.toml"))
+	if strings.Contains(string(b), tok) {
+		t.Fatal("token in config")
+	}
+}
+
+func TestCheckoutAndReturn(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, out := e.computer(t, "MacBook")
+	ps, err := c.List()
+	if err != nil || len(ps) != 1 || ps[0].Name != "demo" {
+		t.Fatal(ps, err)
+	}
+	res := checkout(t, c, "demo")
+	if !strings.Contains(out.String(), "Checked out demo to ") {
+		t.Fatal(out.String())
+	}
+	if read(t, res.Dir, "a.txt") != "one\ntwo\nthree\n" {
+		t.Fatal("not cloned")
+	}
+	meta := read(t, filepath.Join(res.Dir, ".git"), "projectvault.json")
+	if !strings.Contains(meta, res.Checkout) || !strings.Contains(meta, e.hs.URL) {
+		t.Fatal(meta)
+	}
+	gitCfg := read(t, filepath.Join(res.Dir, ".git"), "config")
+	tok, _ := c.Tokens.Get(e.hs.URL)
+	if strings.Contains(gitCfg, tok) || strings.Contains(meta, tok) {
+		t.Fatal("token stored in the checkout")
+	}
+	// A second checkout into the same (now full) folder is refused.
+	if _, err := c.Checkout("demo", res.Dir); err == nil {
+		t.Fatal("checked out into a non-empty folder")
+	}
+	if _, err := c.Checkout("nope", ""); err == nil {
+		t.Fatal("checked out a missing project")
+	}
+
+	write(t, res.Dir, "a.txt", "one\nTWO\nthree\n")
+	write(t, res.Dir, "new/b.txt", "bee\n")
+	write(t, res.Dir, "debug.log", "ignored\n")
+	r, err := c.Return("", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.State != "returned" || r.Merged || !r.Committed || !r.Removed {
+		t.Fatalf("%+v", r)
+	}
+	if exists(res.Dir) {
+		t.Fatal("folder not removed")
+	}
+	if read(t, srvDir, "a.txt") != "one\nTWO\nthree\n" || read(t, srvDir, "new/b.txt") != "bee\n" {
+		t.Fatal("server files not updated")
+	}
+	if exists(filepath.Join(srvDir, "debug.log")) {
+		t.Fatal("ignored file handed back")
+	}
+	if got := checkoutState(e, res.Checkout); got != "returned" {
+		t.Fatal(got)
+	}
+	subj, _ := serverRepo(e, "demo").Line("log", "-1", "--format=%s %an")
+	if subj != "Work from MacBook Tester" {
+		t.Fatal(subj)
+	}
+}
+
+func TestReturnKeep(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+	write(t, res.Dir, "k.txt", "kept\n")
+	r, err := c.Return("Add k", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.State != "returned" || r.Removed || r.Kept == "" {
+		t.Fatalf("%+v", r)
+	}
+	if read(t, res.Dir, "k.txt") != "kept\n" || read(t, srvDir, "k.txt") != "kept\n" {
+		t.Fatal("work missing")
+	}
+	if subj, _ := serverRepo(e, "demo").Line("log", "-1", "--format=%s"); subj != "Add k" {
+		t.Fatal(subj)
+	}
+	// The checkout is closed now; returning again says so.
+	if _, err := c.Return("", false); err == nil || ExitCode(err) != ExitError {
+		t.Fatal("second return:", err)
+	}
+}
+
+func TestConflictSyncResolve(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	mb, _ := e.computer(t, "MacBook")
+	mini, miniOut := e.computer(t, "Mac mini")
+	r1 := checkout(t, mb, "demo")
+	r2 := checkout(t, mini, "demo")
+	if len(r2.Others) != 1 || r2.Others[0].Device != "MacBook" {
+		t.Fatal("others", r2.Others)
+	}
+	if !strings.Contains(miniOut.String(), "Also out on: MacBook (since ") {
+		t.Fatal(miniOut.String())
+	}
+
+	write(t, r1.Dir, "a.txt", "one\nTWO-mb\nthree\n")
+	if _, err := mb.Return("", false); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, r2.Dir, "a.txt", "one\nTWO-mini\nthree\n")
+	write(t, r2.Dir, "c.txt", "mini only\n")
+	_, err := mini.Return("", false)
+	if ExitCode(err) != ExitRefused {
+		t.Fatal("want refused, got", err)
+	}
+	var ce *Error
+	if !errors.As(err, &ce) || !strings.Contains(ce.Msg, "Your work is safe on the server (checkout "+r2.Checkout+")") {
+		t.Fatal(err)
+	}
+	rr := ce.Result.(*ReturnResult)
+	if rr.State != "conflict" || !slices.Equal(rr.Conflicts, []string{"a.txt"}) || rr.Removed {
+		t.Fatalf("%+v", rr)
+	}
+	if !exists(filepath.Join(r2.Dir, "c.txt")) {
+		t.Fatal("folder not kept")
+	}
+	if s, _ := serverRepo(e, "demo").Line("show", "refs/projectvault/checkouts/"+r2.Checkout+":c.txt"); s != "mini only" {
+		t.Fatal("work not on the server ref:", s)
+	}
+	if read(t, srvDir, "a.txt") != "one\nTWO-mb\nthree\n" {
+		t.Fatal("server changed on conflict")
+	}
+
+	st, err := mini.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "conflict" || !slices.Equal(st.Conflicts, []string{"a.txt"}) || st.ServerAhead != 1 || st.Next != "pvault sync, fix, pvault return" {
+		t.Fatalf("%+v", st)
+	}
+
+	_, err = mini.Sync()
+	if ExitCode(err) != ExitRefused {
+		t.Fatal("sync: want refused, got", err)
+	}
+	sr := err.(*Error).Result.(*SyncResult)
+	if sr.Result != "conflict" || !slices.Equal(sr.Conflicts, []string{"a.txt"}) {
+		t.Fatalf("%+v", sr)
+	}
+	// A second sync mid-merge is refused too.
+	if _, err := mini.Sync(); ExitCode(err) != ExitRefused {
+		t.Fatal("second sync:", err)
+	}
+	st, _ = mini.Status()
+	if !st.Merging || !slices.Equal(st.Unmerged, []string{"a.txt"}) || !slices.Equal(st.Markers, []string{"a.txt"}) {
+		t.Fatalf("%+v", st)
+	}
+
+	// Markers left in: refused, nothing pushed.
+	_, err = mini.Return("", false)
+	if ExitCode(err) != ExitRefused || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatal("return with markers:", err)
+	}
+	// Even after git add, markers still refuse.
+	if _, err := (gitRun{dir: r2.Dir}).run("add", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mini.Return("", false); ExitCode(err) != ExitRefused {
+		t.Fatal("return with staged markers:", err)
+	}
+
+	write(t, r2.Dir, "a.txt", "one\nTWO-both\nthree\n")
+	r, err := mini.Return("", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.State != "returned" || !r.Removed {
+		t.Fatalf("%+v", r)
+	}
+	if read(t, srvDir, "a.txt") != "one\nTWO-both\nthree\n" || read(t, srvDir, "c.txt") != "mini only\n" {
+		t.Fatal("resolution not on the server")
+	}
+	// The merge commit made by sync carries the user's own identity.
+	who, _ := serverRepo(e, "demo").Line("log", "--merges", "-1", "--format=%an", "HEAD")
+	if who != "Tester" {
+		t.Fatal("merge by", who)
+	}
+}
+
+// Markers committed by hand are still caught when the server reported a clash.
+func TestReturnRefusesCommittedMarkers(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "demo")
+	mb, _ := e.computer(t, "MacBook")
+	mini, _ := e.computer(t, "Mac mini")
+	r1 := checkout(t, mb, "demo")
+	r2 := checkout(t, mini, "demo")
+	write(t, r1.Dir, "a.txt", "one\nX\nthree\n")
+	if _, err := mb.Return("", false); err != nil {
+		t.Fatal(err)
+	}
+	write(t, r2.Dir, "a.txt", "one\nY\nthree\n")
+	if _, err := mini.Return("", false); ExitCode(err) != ExitRefused {
+		t.Fatal(err)
+	}
+	if _, err := mini.Sync(); ExitCode(err) != ExitRefused {
+		t.Fatal(err)
+	}
+	g := gitRun{dir: r2.Dir}
+	if _, err := g.run("commit", "-q", "-am", "oops"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mini.Return("", false); ExitCode(err) != ExitRefused {
+		t.Fatal("committed markers accepted:", err)
+	}
+}
+
+func TestStatusShowsServerEdits(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, out := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+
+	write(t, srvDir, "server-note.md", "from the share\n")
+	write(t, res.Dir, "local.txt", "x\n")
+	out.Reset()
+	st, err := c.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(st.ServerEdits, []string{"server-note.md"}) || !slices.Equal(st.Uncommitted, []string{"local.txt"}) ||
+		st.NotHandedBack != 0 || st.State != "open" {
+		t.Fatalf("%+v", st)
+	}
+	if !strings.Contains(out.String(), "Edited on the server, not saved yet: server-note.md") {
+		t.Fatal(out.String())
+	}
+	g := gitRun{dir: res.Dir}
+	if _, err := g.run("add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.run("commit", "-q", "-m", "local"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = c.Status()
+	if st.NotHandedBack != 1 || len(st.Uncommitted) != 0 {
+		t.Fatalf("%+v", st)
+	}
+	// Returning merges the server's edits and the local work.
+	r, err := c.Return("", false)
+	if err != nil || r.State != "returned" || !r.Merged || !r.Removed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if read(t, srvDir, "local.txt") != "x\n" || read(t, srvDir, "server-note.md") != "from the share\n" {
+		t.Fatal("lost something")
+	}
+}
+
+func TestSyncTakesServerChanges(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	mb, _ := e.computer(t, "MacBook")
+	mini, _ := e.computer(t, "Mac mini")
+	r1 := checkout(t, mb, "demo")
+	r2 := checkout(t, mini, "demo")
+	write(t, r1.Dir, "mb.txt", "mb\n")
+	if _, err := mb.Return("", false); err != nil {
+		t.Fatal(err)
+	}
+	write(t, r2.Dir, "mini.txt", "mini\n") // uncommitted: sync commits it first
+	s, err := mini.Sync()
+	if err != nil || s.Result != "merged" || s.Took != 1 || !s.SavedLocal {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if read(t, r2.Dir, "mb.txt") != "mb\n" {
+		t.Fatal("not synced")
+	}
+	if s, err := mini.Sync(); err != nil || s.Result != "up-to-date" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if st, _ := mini.Status(); st.ServerAhead != 0 {
+		t.Fatalf("%+v", st)
+	}
+	if r, err := mini.Return("", false); err != nil || r.State != "returned" {
+		t.Fatal(r, err)
+	}
+	if read(t, srvDir, "mini.txt") != "mini\n" {
+		t.Fatal("not returned")
+	}
+}
+
+// If the checks after a return fail, the folder stays.
+func TestFailedVerificationKeepsFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(t *testing.T, dir string)
+	}{
+		{"server lacks HEAD", func(t *testing.T, dir string) {
+			write(t, dir, "late.txt", "late\n")
+			g := gitRun{dir: dir}
+			if _, err := g.run("add", "-A"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.run("commit", "-q", "-m", "late"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"leftover file", func(t *testing.T, dir string) {
+			write(t, dir, "late.txt", "late\n")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.project(t, "demo")
+			c, _ := e.computer(t, "MacBook")
+			res := checkout(t, c, "demo")
+			write(t, res.Dir, "w.txt", "work\n")
+			c.beforeVerify = func(dir string) { tc.do(t, dir) }
+			r, err := c.Return("", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.State != "returned" || r.Removed || r.Kept == "" {
+				t.Fatalf("%+v", r)
+			}
+			if read(t, res.Dir, "late.txt") != "late\n" {
+				t.Fatal("folder not kept")
+			}
+		})
+	}
+}
+
+func TestEmptyProject(t *testing.T) {
+	e := newEnv(t)
+	if err := e.v.Create("fresh"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "fresh")
+	if s, err := c.Sync(); err != nil || s.Result != "nothing-on-server" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	write(t, res.Dir, "first.txt", "hi\n")
+	r, err := c.Return("", false)
+	if err != nil || r.State != "returned" || !r.Removed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if read(t, filepath.Join(e.v.Root, "fresh"), "first.txt") != "hi\n" {
+		t.Fatal("not on the server")
+	}
+}
+
+type refusal struct{ msg string }
+
+func (r refusal) Error() string { return r.msg }
+func (r refusal) Refused() bool { return true }
+
+func TestPublishOpenConfig(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "demo")
+	c, out := e.computer(t, "MacBook")
+	e.srv.Publish = func(project string, dry bool) (any, error) {
+		res := PublishResult{GitHub: "https://github.invalid/x/" + project, Branch: "main", NewCommits: 2}
+		if !dry {
+			res.Findings = []Finding{{Path: "a.go", Line: 12, Kind: "access token"}}
+			return res, refusal{"the check found 1 thing"}
+		}
+		return res, nil
+	}
+	p, err := c.Publish("demo", true)
+	if err != nil || p.NewCommits != 2 || !p.DryRun {
+		t.Fatal(p, err)
+	}
+	out.Reset()
+	_, err = c.Publish("demo", false)
+	if ExitCode(err) != ExitRefused {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "a.go:12 access token") {
+		t.Fatal(out.String())
+	}
+	// Inside a checkout the name is optional.
+	res := checkout(t, c, "demo")
+	_ = res
+	if p, err := c.Publish("", true); err != nil || p.Project != "demo" {
+		t.Fatal(p, err)
+	}
+	var opened string
+	c.Open = func(u string) error { opened = u; return nil }
+	if _, err := c.OpenPage(""); err != nil || opened != e.hs.URL+"/p/demo" {
+		t.Fatal(opened, err)
+	}
+
+	v := "~/Work/PV"
+	if _, err := c.ConfigCmd("folder", &v); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	cfg, _ := LoadConfig(c.ConfigDir)
+	if cfg.Folder != filepath.Join(home, "Work/PV") || cfg.Server != e.hs.URL {
+		t.Fatalf("%+v", cfg)
+	}
+	bad := "ftp://x"
+	if _, err := c.ConfigCmd("server", &bad); err == nil {
+		t.Fatal("bad server accepted")
+	}
+	if _, err := c.ConfigCmd("colour", nil); err == nil {
+		t.Fatal("unknown key accepted")
+	}
+	m, err := c.ConfigCmd("", nil)
+	if err != nil || m["device"] != "MacBook" {
+		t.Fatal(m, err)
+	}
+}
+
+func TestFileTokens(t *testing.T) {
+	f := FileTokens{Path: filepath.Join(t.TempDir(), "d", "token")}
+	if tok, err := f.Get("http://a"); err != nil || tok != "" {
+		t.Fatal(tok, err)
+	}
+	for i, s := range []string{"http://a", "http://b", "http://a"} {
+		if err := f.Set(s, fmt.Sprintf("pvt_%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := f.Get("http://a")
+	b, _ := f.Get("http://b")
+	if a != "pvt_2" || b != "pvt_1" {
+		t.Fatal(a, b)
+	}
+	fi, _ := os.Stat(f.Path)
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatal(fi.Mode())
+	}
+}

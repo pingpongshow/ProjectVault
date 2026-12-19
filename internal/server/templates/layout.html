@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · ProjectVault</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt=""> ProjectVault</a>
+  {{if not .Bare}}<nav>
+    <a href="/">Projects</a>
+    <a href="/settings">Settings</a>
+    <form method="post" action="/signout" class="inline"><button class="link">Sign out</button></form>
+  </nav>{{end}}
+</header>
+<main>
+{{if .Project}}
+  <h1><a href="/p/{{esc .Project}}">{{.Project}}</a></h1>
+  <nav class="tabs">
+    <a href="/p/{{esc .Project}}" {{if eq .Tab "files"}}class="on"{{end}}>Files</a>
+    <a href="/p/{{esc .Project}}/history" {{if eq .Tab "history"}}class="on"{{end}}>History</a>
+    <a href="/p/{{esc .Project}}/changes" {{if eq .Tab "changes"}}class="on"{{end}}>Changes</a>
+    <a href="/p/{{esc .Project}}/checkouts" {{if eq .Tab "checkouts"}}class="on"{{end}}>Checkouts</a>
+    <a href="/p/{{esc .Project}}/public" {{if eq .Tab "public"}}class="on"{{end}}>Public</a>
+    <a href="/p/{{esc .Project}}/work" {{if eq .Tab "work"}}class="on"{{end}}>Work on it</a>
+  </nav>
+{{end}}
+{{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{template "body" .}}
+</main>
+</body>
+</html>

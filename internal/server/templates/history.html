@@ -1,0 +1,23 @@
+{{define "body"}}
+{{with .Data}}
+<form class="row" method="get">
+  <select name="ref">{{range .Refs}}<option {{if eq . $.Data.Ref}}selected{{end}}>{{.}}</option>{{end}}</select>
+  <label class="check"><input type="checkbox" name="all" value="1" {{if not .First}}checked{{end}}> Include merged-in commits</label>
+  <button>Show</button>
+</form>
+{{if not .Entries}}<p class="muted">No history yet.</p>{{end}}
+<table class="list">
+<tbody>
+{{range .Entries}}
+<tr>
+  <td><a href="/p/{{esc $.Project}}/commit/{{.Sha}}"><code>{{short .Sha}}</code></a></td>
+  <td>{{if .Merge}}<span class="chip">merge</span> {{end}}{{.Subject}}</td>
+  <td class="muted">{{.Author}}</td>
+  <td class="muted nowrap">{{unix .Time}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{if .Next}}<p><a href="?ref={{.Ref}}&skip={{.Next}}{{if not .First}}&all=1{{end}}">Older →</a></p>{{end}}
+{{end}}
+{{end}}

@@ -1,0 +1,13 @@
+{{define "body"}}
+{{with .Data}}
+<section class="box">
+<pre class="message">{{.Message}}</pre>
+<p class="muted">{{.Author}} &lt;{{.Email}}&gt; · {{unix .Time}} · <code>{{.Sha}}</code>
+{{if .Parents}} · parents <code>{{.Parents}}</code>{{end}}</p>
+<p><a href="/p/{{esc $.Project}}/files/{{.Sha}}/">Files at this commit</a></p>
+</section>
+<pre class="diff">{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre>
+{{if .Cut}}<p class="muted">The rest is too long to show.</p>{{end}}
+{{end}}
+{{end}}

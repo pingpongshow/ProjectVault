@@ -1,0 +1,17 @@
+{{define "body"}}
+{{with .Data}}
+<p>Edits made on the server (through the share) that aren't in the history yet. They are also saved by themselves before each checkout, return and publish.</p>
+{{if .Others}}<p class="warn">Checked out on {{range $i, $c := .Others}}{{if $i}}, {{end}}{{$c.Device}}{{end}}: they'll be told the server changed.</p>{{end}}
+{{if not .Changed}}<p class="muted">Nothing changed.</p>{{else}}
+<ul class="paths">{{range .Changed}}<li><code>{{.}}</code></li>{{end}}</ul>
+<form method="post" class="row">
+  <input name="message" placeholder="What changed (optional)" size="50">
+  <button>Save a version</button>
+</form>
+<pre class="diff">{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre>
+{{if .Cut}}<p class="muted">The rest is too long to show.</p>{{end}}
+<p class="muted">New files show in the list but not in the diff until saved.</p>
+{{end}}
+{{end}}
+{{end}}
