@@ -43,6 +43,11 @@ var version = "dev"
 
 func main() {
 	args := os.Args[1:]
+	// Opened as ProjectVault.app: its Info.plist sets PROJECTVAULT_APP, and
+	// older macOS versions add a -psn_ argument.
+	if os.Getenv("PROJECTVAULT_APP") == "1" && (len(args) == 0 || strings.HasPrefix(args[0], "-psn_")) {
+		os.Exit(trayCmd(nil))
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "serve":

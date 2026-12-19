@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -90,7 +91,12 @@ func (a *app) update() {
 		a.known = now
 		a.first = false
 	}
-	items := Model(o, err, LoginOn())
+	var cli *CLI
+	if exe := InApp(); exe != "" {
+		c := LookCLI(exe, CLIDirs())
+		cli = &c
+	}
+	items := Model(o, err, LoginOn(), cli)
 	if a.done != nil {
 		close(a.done)
 	}
@@ -203,6 +209,21 @@ func (a *app) do(act Action) {
 		if err := SetLogin(on); err != nil {
 			a.fail("Couldn't change Start at login", err)
 		}
+	case DoCLI:
+		exe := InApp()
+		if exe == "" {
+			return
+		}
+		p, err := InstallCLI(exe, CLIDirs())
+		if err != nil {
+			a.fail("Couldn't install the command-line tool", err)
+			return
+		}
+		msg := "projectvault is linked at " + p + "."
+		if !OnPath(filepath.Dir(p)) && filepath.Dir(p) != "/usr/local/bin" {
+			msg += " Add " + filepath.Dir(p) + " to your PATH."
+		}
+		a.notify("Command-line tool installed", msg)
 	case DoCheckout:
 		res, err := a.c.Checkout(act.Project, "")
 		if err != nil {

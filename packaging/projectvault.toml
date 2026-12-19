@@ -1,5 +1,4 @@
-# Draft entry for the ArkNAS app list (apps/projectvault.toml). Not offered
-# there until the owner agrees.
+# Entry for the ArkNAS app list (apps/projectvault.toml).
 title = "ProjectVault"
 kind = "Server"
 about = "Keeps your software projects on the server with their full history, private files included, and publishes a filtered copy to GitHub. Computers check projects out and put them back with the projectvault command."
@@ -7,6 +6,7 @@ note = "The projects live in this app's own folder, so the Docker backup keeps t
 maker = "pingpongshow"
 licence = "MIT"
 source = "https://github.com/pingpongshow/ProjectVault"
+docs = "https://github.com/pingpongshow/ProjectVault#readme"
 
 [app]
 image = "ghcr.io/pingpongshow/projectvault:latest"

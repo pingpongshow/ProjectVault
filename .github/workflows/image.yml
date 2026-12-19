@@ -1,0 +1,71 @@
+# Builds the server's container image and publishes it as
+# ghcr.io/pingpongshow/projectvault, for amd64 and arm64.
+#
+# A version tag v1.2.3 gives the tags 1.2.3 and latest; a run by hand from the
+# Actions tab builds main and tags it latest, as version main-<commit>.
+# A package that is new on GitHub starts private: once, under Packages,
+# projectvault, Package settings, set its visibility to Public.
+name: Image
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/projectvault
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version and tags
+        id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            v="${GITHUB_REF_NAME#v}"
+            tags="${IMAGE}:${v}"
+            case "$v" in *-*) ;; *) tags="${tags},${IMAGE}:latest" ;; esac
+          else
+            v="main-${GITHUB_SHA::7}"
+            tags="${IMAGE}:latest"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The build stage runs on the runner's own platform and Go cross-compiles,
+      # so no emulation is needed except for the small runtime stage.
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: ${{ steps.v.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=ProjectVault
+            org.opencontainers.image.description=Keeps projects with their full history and private files, and publishes a filtered copy to GitHub
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.source=https://github.com/${{ github.repository_owner }}/ProjectVault
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

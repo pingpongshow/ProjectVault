@@ -39,7 +39,7 @@ func TestModel(t *testing.T) {
 		},
 		Projects: []client.Project{{Name: "alpha"}, {Name: "beta"}, {Name: "gone"}, {Name: "zeta"}, {Name: "delta"}},
 	}
-	items := Model(o, nil, true)
+	items := Model(o, nil, true, nil)
 	a := find(items, "alpha")
 	if a == nil || a.Label != "alpha — 3 unsaved · 1 not returned" {
 		t.Fatal(labels(items))
@@ -68,18 +68,18 @@ func TestModel(t *testing.T) {
 	}
 
 	// Errors.
-	items = Model(nil, errors.New("not signed in: run projectvault login <server-url>"), false)
+	items = Model(nil, errors.New("not signed in: run projectvault login <server-url>"), false, nil)
 	if items[0].Label != "Not signed in: run projectvault login" || find(items, "Check out") != nil {
 		t.Fatal(labels(items))
 	}
 	if find(items, "Open web page").Disabled != true {
 		t.Fatal("home enabled without a server")
 	}
-	items = Model(nil, errors.New("dial tcp: refused"), false)
+	items = Model(nil, errors.New("dial tcp: refused"), false, nil)
 	if items[0].Label != "Can't reach the server" {
 		t.Fatal(labels(items))
 	}
-	items = Model(&client.Overview{Server: "s", Projects: []client.Project{{Name: "a"}}}, nil, false)
+	items = Model(&client.Overview{Server: "s", Projects: []client.Project{{Name: "a"}}}, nil, false, nil)
 	if items[0].Label != "Nothing checked out here" {
 		t.Fatal(labels(items))
 	}
@@ -152,5 +152,44 @@ func TestICO(t *testing.T) {
 	}
 	if binary.LittleEndian.Uint32(ico[18:22]) != 22 || binary.LittleEndian.Uint32(ico[14:18]) != uint32(len(png)) {
 		t.Fatal("offsets")
+	}
+}
+
+func TestInstallCLI(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "ProjectVault.app", "Contents", "MacOS", "projectvault")
+	os.MkdirAll(filepath.Dir(exe), 0o755)
+	os.WriteFile(exe, []byte("x"), 0o755)
+	ro := filepath.Join(root, "ro")
+	os.MkdirAll(ro, 0o555)
+	taken := filepath.Join(root, "taken")
+	os.MkdirAll(taken, 0o755)
+	os.WriteFile(filepath.Join(taken, "projectvault"), []byte("other"), 0o755)
+	local := filepath.Join(root, "home", ".local", "bin") // missing: made
+	dirs := []string{ro, taken, local}
+	exe, _ = filepath.EvalSymlinks(exe)
+
+	if c := LookCLI(exe, dirs); c.Linked != "" {
+		t.Fatalf("linked before: %+v", c)
+	}
+	p, err := InstallCLI(exe, dirs)
+	if err != nil || p != filepath.Join(local, "projectvault") {
+		t.Fatalf("install: %q %v", p, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(taken, "projectvault")); string(b) != "other" {
+		t.Fatal("replaced another program")
+	}
+	if c := LookCLI(exe, dirs); c.Linked != p {
+		t.Fatalf("look: %+v", c)
+	}
+	items := Model(&client.Overview{Server: "s"}, nil, false, &CLI{Exe: exe})
+	found := false
+	for _, it := range items {
+		if it.Label == "Install command-line tool" && it.Action.Kind == DoCLI {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no install item")
 	}
 }

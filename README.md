@@ -63,6 +63,15 @@ server. If the same lines changed, the return is refused, the work is kept on th
 server, and `projectvault sync` brings the conflict to the computer to resolve. Nothing
 handed back is ever deleted or replaced.
 
+### The Mac app
+
+`ProjectVault.app` is the tray as a menu-bar app (no Dock icon), with the
+`projectvault` command inside it. Its menu shows this Mac's checkouts and has
+Check out, Return, Open in Finder, Open in Claude and Open web page. Use
+**Install command-line tool** once, so the terminal and Claude Code can run
+`projectvault`: it links `/usr/local/bin/projectvault`, or `~/.local/bin` if
+that can't be written. Sign in once from the terminal with `projectvault login`.
+
 ## Bringing projects in
 
 `projectvault import <folder|zip>` copies the project to a temporary folder and
@@ -94,6 +103,8 @@ Paths are in `.gitignore` style. `.env`, `*.key` and SSH keys are always left ou
 ```sh
 go test ./...
 go build ./cmd/projectvault     # server, commands and tray in one program
+make mac-app                    # dist/ProjectVault.app, .zip and .dmg (on a Mac)
+make image                      # the server's container image
 ```
 
 Needs git 2.38 or newer on the server.

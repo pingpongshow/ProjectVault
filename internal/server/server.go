@@ -2,6 +2,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -307,9 +308,7 @@ func (s *Server) apiDeviceStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad_request", "give the device a name, up to 64 characters")
 		return
 	}
-	code := strings.ToUpper(store.RandomID(6)) // 8 characters
-	code = strings.NewReplacer("-", "X", "_", "Y").Replace(code)
-	code = code[:4] + "-" + code[4:]
+	code := signInCode()
 	secret := store.RandomID(24)
 	err := s.Store.Update(func(st *store.State) error {
 		keep := st.Pending[:0]
@@ -580,4 +579,15 @@ func (s *Server) apiImport(w http.ResponseWriter, r *http.Request, d *store.Devi
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// signInCode is 8 characters, 4-4, without ones that look alike (0/O, 1/I/L).
+func signInCode() string {
+	const letters = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 8)
+	rand.Read(b)
+	for i := range b {
+		b[i] = letters[int(b[i])%len(letters)]
+	}
+	return string(b[:4]) + "-" + string(b[4:])
 }

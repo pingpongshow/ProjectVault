@@ -22,3 +22,10 @@ packaging/projectvault.png
 # Tray icons, drawn for the project:
 internal/tray/icons/color.png
 internal/tray/icons/template.png
+# Icon file names that macOS iconutil requires (not addresses):
+icon_16x16@2x.png
+icon_32x32@2x.png
+icon_128x128@2x.png
+icon_16x16@2x
+icon_32x32@2x
+icon_128x128@2x

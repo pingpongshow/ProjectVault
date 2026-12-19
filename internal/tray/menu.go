@@ -20,6 +20,7 @@ const (
 	DoHome     = "home" // the server's web page
 	DoRefresh  = "refresh"
 	DoLogin    = "login" // start at login on/off
+	DoCLI      = "cli"   // link the command-line tool
 	DoQuit     = "quit"
 )
 
@@ -54,7 +55,8 @@ func FolderWord() string {
 
 // Model builds the menu from what the server and the folders said. err is the
 // error of the last look, if it failed.
-func Model(o *client.Overview, err error, loginOn bool) []Item {
+// cli is the Mac app's command-line tool; nil elsewhere.
+func Model(o *client.Overview, err error, loginOn bool, cli *CLI) []Item {
 	var items []Item
 	switch {
 	case err != nil:
@@ -79,8 +81,16 @@ func Model(o *client.Overview, err error, loginOn bool) []Item {
 		Item{Label: "Open web page", Action: &Action{Kind: DoHome}, Disabled: o == nil || o.Server == ""},
 		Item{Label: "Refresh", Action: &Action{Kind: DoRefresh}},
 		Item{Label: "Start at login", Checkbox: true, Checked: loginOn, Action: &Action{Kind: DoLogin}},
-		Item{Label: "Quit", Action: &Action{Kind: DoQuit}},
 	)
+	if cli != nil {
+		if cli.Linked != "" {
+			items = append(items, Item{Label: "Command-line tool: " + cli.Linked, Disabled: true})
+		} else {
+			items = append(items, Item{Label: "Install command-line tool", Action: &Action{Kind: DoCLI},
+				Tooltip: "Link projectvault into /usr/local/bin or ~/.local/bin, for the terminal and Claude Code"})
+		}
+	}
+	items = append(items, Item{Label: "Quit", Action: &Action{Kind: DoQuit}})
 	return items
 }
 
