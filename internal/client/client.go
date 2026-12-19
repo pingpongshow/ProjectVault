@@ -1,4 +1,4 @@
-// Package client is pvault: it checks projects out of a ProjectVault server
+// Package client is projectvault: it checks projects out of a ProjectVault server
 // into folders on this computer and hands the work back.
 package client
 
@@ -52,7 +52,7 @@ func refused(result any, format string, a ...any) error {
 	return &Error{Code: ExitRefused, Msg: fmt.Sprintf(format, a...), Result: result}
 }
 
-// Client runs pvault's commands.
+// Client runs projectvault's commands.
 type Client struct {
 	ConfigDir string
 	Config    Config
@@ -126,14 +126,14 @@ func (c *Client) auth(server string) (string, string, error) {
 		server = c.Config.Server
 	}
 	if server == "" {
-		return "", "", errors.New("not signed in: run pvault login <server-url>")
+		return "", "", errors.New("not signed in: run projectvault login <server-url>")
 	}
 	tok, err := c.Tokens.Get(server)
 	if err != nil {
 		return "", "", fmt.Errorf("can't read the token: %w", err)
 	}
 	if tok == "" {
-		return "", "", fmt.Errorf("no token for %s: run pvault login %s", server, server)
+		return "", "", fmt.Errorf("no token for %s: run projectvault login %s", server, server)
 	}
 	return server, tok, nil
 }
@@ -174,7 +174,7 @@ func (c *Client) here() (*local, error) {
 	g := gitRun{dir: c.Dir}
 	out, err := g.line("rev-parse", "--show-toplevel", "--absolute-git-dir")
 	if err != nil {
-		return nil, errors.New("this folder isn't a pvault checkout; run pvault checkout <name>")
+		return nil, errors.New("this folder isn't a projectvault checkout; run projectvault checkout <name>")
 	}
 	parts := strings.Split(out, "\n")
 	if len(parts) != 2 {
@@ -183,7 +183,7 @@ func (c *Client) here() (*local, error) {
 	l := &local{top: parts[0], gitDir: parts[1]}
 	b, err := os.ReadFile(filepath.Join(l.gitDir, metaFile))
 	if err != nil {
-		return nil, fmt.Errorf("%s is a git folder but not a pvault checkout; run pvault checkout <name>", tilde(l.top))
+		return nil, fmt.Errorf("%s is a git folder but not a projectvault checkout; run projectvault checkout <name>", tilde(l.top))
 	}
 	if err := json.Unmarshal(b, &l.Meta); err != nil || l.Server == "" || l.Checkout == "" || l.Project == "" {
 		return nil, fmt.Errorf("%s is damaged", filepath.Join(l.gitDir, metaFile))
@@ -263,7 +263,7 @@ func (c *Client) Login(server, name string) (*LoginResult, error) {
 	var token string
 	for token == "" {
 		if time.Now().After(deadline) {
-			return nil, errors.New("nobody approved the code in time; run pvault login again")
+			return nil, errors.New("nobody approved the code in time; run projectvault login again")
 		}
 		time.Sleep(every)
 		status, body, err := c.raw(server, "", "POST", "/api/device/poll", map[string]string{"secret": start.Secret})
@@ -282,7 +282,7 @@ func (c *Client) Login(server, name string) (*LoginResult, error) {
 			}
 			token = a.Token
 		case http.StatusNotFound:
-			return nil, errors.New("the code expired or was refused; run pvault login again")
+			return nil, errors.New("the code expired or was refused; run projectvault login again")
 		default:
 			return nil, errorFrom(status, body)
 		}
@@ -458,7 +458,7 @@ func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
 			return nil, err
 		}
 		if len(ents) > 0 {
-			return nil, fmt.Errorf("%s exists and isn't empty; pick another folder: pvault checkout %s <folder>", tilde(dir), name)
+			return nil, fmt.Errorf("%s exists and isn't empty; pick another folder: projectvault checkout %s <folder>", tilde(dir), name)
 		}
 		existed = true
 	}
@@ -466,7 +466,7 @@ func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
 	if err := c.do(server, tok, "GET", "/api/projects/"+url.PathEscape(name), nil, &p); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-			return nil, fmt.Errorf("there's no project %q on %s; pvault list shows them", name, server)
+			return nil, fmt.Errorf("there's no project %q on %s; projectvault list shows them", name, server)
 		}
 		return nil, err
 	}
@@ -578,19 +578,19 @@ func (c *Client) Status() (*StatusResult, error) {
 		r.NotHandedBack = l.git.count(notHanded(l, head)...)
 	}
 
-	r.Next = "pvault return when you're done"
+	r.Next = "projectvault return when you're done"
 	switch {
 	case len(r.Unmerged) > 0 || len(r.Markers) > 0:
 		files := append(append([]string{}, r.Unmerged...), r.Markers...)
-		r.Next = "fix the conflicts in " + strings.Join(uniq(files), ", ") + ", then pvault return"
+		r.Next = "fix the conflicts in " + strings.Join(uniq(files), ", ") + ", then projectvault return"
 	case r.Merging:
-		r.Next = "pvault return to finish the merge"
+		r.Next = "projectvault return to finish the merge"
 	case info.State == "conflict":
-		r.Next = "pvault sync, fix, pvault return"
+		r.Next = "projectvault sync, fix, projectvault return"
 	case info.State == "returned" || info.State == "ended":
-		r.Next = "this checkout is closed; pvault checkout " + l.Project + " for a new one"
+		r.Next = "this checkout is closed; projectvault checkout " + l.Project + " for a new one"
 	case r.ServerAhead > 0:
-		r.Next = "pvault sync to take in the server's changes, or pvault return"
+		r.Next = "projectvault sync to take in the server's changes, or projectvault return"
 	}
 
 	if !c.JSON {
@@ -631,7 +631,7 @@ func (c *Client) Status() (*StatusResult, error) {
 // notHanded are rev-list args for local commits the server doesn't have.
 func notHanded(l *local, head string) []string {
 	args := []string{head, "--not", "--remotes"}
-	if h, _ := l.git.resolve("refs/pvault/handed"); h != "" {
+	if h, _ := l.git.resolve("refs/projectvault/local/handed"); h != "" {
 		args = append(args, h)
 	}
 	return args
@@ -734,7 +734,7 @@ func (c *Client) Sync() (*SyncResult, error) {
 		if len(pc.unmerged) > 0 {
 			msg += " (conflicts in " + strings.Join(pc.unmerged, ", ") + ")"
 		}
-		return nil, refused(r, "%s. Fix it, then pvault return (or git merge --abort to start over).", msg)
+		return nil, refused(r, "%s. Fix it, then projectvault return (or git merge --abort to start over).", msg)
 	}
 	if len(pc.changed) > 0 {
 		if err := c.commitAll(l, fmt.Sprintf("Work from %s (before sync)", c.device())); err != nil {
@@ -772,7 +772,7 @@ func (c *Client) Sync() (*SyncResult, error) {
 		r.Result = "conflict"
 		r.Conflicts = pc.unmerged
 		c.say("Conflicts in: %s", strings.Join(pc.unmerged, ", "))
-		return nil, refused(r, "Fix those files (look for <<<<<<< and >>>>>>>), then pvault return.")
+		return nil, refused(r, "Fix those files (look for <<<<<<< and >>>>>>>), then projectvault return.")
 	}
 	r.Result = "merged"
 	c.say("Took in %d commit(s) from the server.", r.Took)
@@ -818,7 +818,7 @@ func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
 		return nil, err
 	}
 	if info.State == "returned" || info.State == "ended" {
-		return nil, fmt.Errorf("checkout %s is %s already; pvault checkout %s for a new one", l.Checkout, info.State, l.Project)
+		return nil, fmt.Errorf("checkout %s is %s already; projectvault checkout %s for a new one", l.Checkout, info.State, l.Project)
 	}
 	r := &ReturnResult{Project: l.Project, Checkout: l.Checkout, Dir: l.top, Conflicts: []string{}}
 	pc, err := l.git.status()
@@ -836,12 +836,12 @@ func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
 	if len(choose) > 0 {
 		r.State = "unresolved"
 		r.Conflicts = choose
-		return nil, refused(r, "Deleted on one side and changed on the other: %s. Keep a file with git add <file> or drop it with git rm <file>, then pvault return.", strings.Join(choose, ", "))
+		return nil, refused(r, "Deleted on one side and changed on the other: %s. Keep a file with git add <file> or drop it with git rm <file>, then projectvault return.", strings.Join(choose, ", "))
 	}
 	if m := c.markers(l, pc, info.Conflicts); len(m) > 0 {
 		r.State = "unresolved"
 		r.Conflicts = m
-		return nil, refused(r, "Conflict markers (<<<<<<< >>>>>>>) are still in: %s. Fix them, then pvault return.", strings.Join(m, ", "))
+		return nil, refused(r, "Conflict markers (<<<<<<< >>>>>>>) are still in: %s. Fix them, then projectvault return.", strings.Join(m, ", "))
 	}
 
 	if _, err := l.git.run("add", "-A"); err != nil {
@@ -876,11 +876,11 @@ func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
 	if _, err := l.git.run("push", "-q", "origin", "HEAD:"+l.Ref); err != nil {
 		return nil, fmt.Errorf("couldn't hand the work to the server: %w", err)
 	}
-	_, _ = l.git.run("update-ref", "refs/pvault/handed", head)
+	_, _ = l.git.run("update-ref", "refs/projectvault/local/handed", head)
 
 	status, body, err := c.raw(l.Server, l.token, "POST", "/api/checkouts/"+url.PathEscape(l.Checkout)+"/return", nil)
 	if err != nil {
-		return nil, fmt.Errorf("the work is on the server (checkout %s), but taking it in failed: %w; run pvault return again", l.Checkout, err)
+		return nil, fmt.Errorf("the work is on the server (checkout %s), but taking it in failed: %w; run projectvault return again", l.Checkout, err)
 	}
 	var a returnAnswer
 	switch status {
@@ -896,7 +896,7 @@ func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
 		r.State = "conflict"
 		r.Conflicts = nonNil(a.Conflicts)
 		c.say("Conflicts with the server's copy in: %s", strings.Join(r.Conflicts, ", "))
-		return nil, refused(r, "Your work is safe on the server (checkout %s). Next: pvault sync, fix, pvault return", l.Checkout)
+		return nil, refused(r, "Your work is safe on the server (checkout %s). Next: projectvault sync, fix, projectvault return", l.Checkout)
 	}
 	how := "now"
 	if a.Merged {
@@ -906,7 +906,7 @@ func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
 
 	if keep {
 		r.Kept = "--keep"
-		c.say("Kept %s. It's still checkout %s's folder, but that checkout is closed; pvault checkout %s to start a new one.", tilde(l.top), l.Checkout, l.Project)
+		c.say("Kept %s. It's still checkout %s's folder, but that checkout is closed; projectvault checkout %s to start a new one.", tilde(l.top), l.Checkout, l.Project)
 		return r, nil
 	}
 	if c.beforeVerify != nil {
@@ -958,7 +958,7 @@ func (c *Client) safeToRemove(l *local, head string) string {
 	f, _ := c.folder()
 	top := filepath.Clean(l.top)
 	if top == "/" || top == filepath.Clean(home) || top == f || filepath.Dir(top) == top {
-		return "it's not a folder pvault would delete"
+		return "it's not a folder projectvault would delete"
 	}
 	if _, err := os.Stat(filepath.Join(l.gitDir, metaFile)); err != nil || filepath.Dir(l.gitDir) != top {
 		return "it's not a plain checkout folder"
@@ -1076,7 +1076,7 @@ func (c *Client) OpenPage(name string) (*OpenResult, error) {
 		name, server = l.Project, l.Server
 	}
 	if server == "" {
-		return nil, errors.New("no server set: run pvault login <server-url>")
+		return nil, errors.New("no server set: run projectvault login <server-url>")
 	}
 	u := server + "/p/" + url.PathEscape(name)
 	open := c.Open
@@ -1090,6 +1090,9 @@ func (c *Client) OpenPage(name string) (*OpenResult, error) {
 	return &OpenResult{URL: u}, nil
 }
 
+// OpenURL opens an address in the browser.
+func OpenURL(u string) error { return openBrowser(u) }
+
 func openBrowser(u string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -1100,6 +1103,7 @@ func openBrowser(u string) error {
 	default:
 		cmd = exec.Command("xdg-open", u)
 	}
+	HideWindow(cmd)
 	return cmd.Run()
 }
 

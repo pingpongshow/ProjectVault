@@ -149,7 +149,7 @@ func errorFrom(status int, body []byte) error {
 	_ = json.Unmarshal(body, &e)
 	ae := &apiError{Status: status, Code: e.Code, Msg: e.Error}
 	if status == http.StatusUnauthorized {
-		ae.Msg = "this computer isn't signed in (or its token was removed); run pvault login <server-url>"
+		ae.Msg = "this computer isn't signed in (or its token was removed); run projectvault login <server-url>"
 	}
 	return ae
 }

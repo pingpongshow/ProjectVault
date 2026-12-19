@@ -49,7 +49,7 @@ func must(t *testing.T, r gitx.Repo, args ...string) string {
 	return s
 }
 
-// clone makes a "computer" with a copy of the project, as pvault would.
+// clone makes a "computer" with a copy of the project, as projectvault would.
 func clone(t *testing.T, v *Vault, name string) gitx.Repo {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), name)
@@ -220,7 +220,7 @@ func TestTwoCheckoutsAndConflict(t *testing.T) {
 		t.Fatal(state)
 	}
 
-	// Resolve as pvault sync would, then return again.
+	// Resolve as projectvault sync would, then return again.
 	must(t, c2, "fetch", "-q", "origin", "main")
 	if _, err := c2.Run(nil, "merge", "-q", "FETCH_HEAD"); err == nil {
 		t.Fatal("expected local conflict")

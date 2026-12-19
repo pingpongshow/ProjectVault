@@ -75,6 +75,7 @@ func (g gitRun) env() []string {
 
 func (g gitRun) run(args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
+	HideWindow(cmd)
 	cmd.Dir = g.dir
 	cmd.Env = g.env()
 	var out, errb bytes.Buffer

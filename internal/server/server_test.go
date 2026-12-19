@@ -38,7 +38,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
 	e := &env{t: t, srv: s, ts: ts}
-	// Sign a device in the way pvault does.
+	// Sign a device in the way projectvault does.
 	var start struct{ Code, Secret string }
 	e.call("POST", "/api/device/start", "", map[string]string{"name": "MacBook"}, &start, 200)
 	var waiting map[string]string
@@ -215,7 +215,7 @@ func TestUIAuthAndPages(t *testing.T) {
 	post("/p/demo/public/rules", url.Values{"rules": {"[public]\ngithub = \"\"\nnever = [\"PLAN.md\"]\n"}}, "")
 	get("/p/demo/public", 200, "never public")
 	get("/p/demo/checkouts", 200, "Not checked out anywhere")
-	get("/p/demo/work", 200, "pvault checkout demo")
+	get("/p/demo/work", 200, "projectvault checkout demo")
 	get("/settings", 200, "MacBook")
 	get("/p/nope", 404, "")
 	// Signed out: pages send you to sign in.

@@ -10,7 +10,7 @@ files included, and publishes a filtered copy to GitHub.
   `/data/projects/<name>`. Plans, notes and private tools are committed too, so
   they have history.
 - **Three ways to work:** edit the folder over a network share; check a project out
-  to a computer with `pvault` and put it back; or use plain git.
+  to a computer with `projectvault` and put it back; or use plain git.
 - **Publishing that leaves things out.** Per-project rules name the paths that
   never go public. The same history always gives the same public commits, so
   GitHub only ever gets fast-forward pushes. A check before each push looks for
@@ -33,21 +33,25 @@ an app in the list; `packaging/projectvault.toml` is its entry.
 | `PV_PUBLISH_NAME`, `PV_PUBLISH_EMAIL` | the GitHub noreply identity | on every public commit and the server's own commits |
 | `PV_SHARE_URL` | | where the projects folder is on the network, shown on each project's page |
 
-## pvault
+## On your computers
 
-The command-line tool for computers that check projects out. Builds for macOS,
-Linux and Windows are served by the app at `/download/`.
+The same `projectvault` program, for macOS, Linux and Windows (builds are served
+by the app at `/download/`). Its commands are for people, scripts and Claude Code;
+`projectvault tray` is a small menu-bar app with the same actions.
 
 ```
-pvault login http://server:7700     # approve the code under Settings, Devices
-pvault list
-pvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set otherwise
-pvault status
-pvault sync                         # take the server's changes in
-pvault return [-m msg] [--keep]     # hand the work back; the local copy is removed
-pvault publish [name] [--dry-run]
-pvault open [name]
-pvault config [key [value]]         # server, device, folder
+projectvault login http://server:7700     # approve the code under Settings, Devices
+projectvault list
+projectvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set otherwise
+projectvault status
+projectvault sync                         # take the server's changes in
+projectvault return [-m msg] [--keep]     # hand the work back; the local copy is removed
+projectvault publish [name] [--dry-run]
+projectvault open [name]
+projectvault config [key [value]]         # server, device, folder
+projectvault checkouts                    # what this computer has checked out
+projectvault tray [--login on|off]        # the menu-bar / tray app
+projectvault serve                        # the server
 ```
 
 Every command takes `--json`. Exit codes: 0 done, 1 error, 2 refused (a conflict,
@@ -55,7 +59,7 @@ the check found something).
 
 Several computers may have a project at once. Each return is merged on the
 server. If the same lines changed, the return is refused, the work is kept on the
-server, and `pvault sync` brings the conflict to the computer to resolve. Nothing
+server, and `projectvault sync` brings the conflict to the computer to resolve. Nothing
 handed back is ever deleted or replaced.
 
 ## Public rules
@@ -76,7 +80,7 @@ Paths are in `.gitignore` style. `.env`, `*.key` and SSH keys are always left ou
 
 ```sh
 go test ./...
-go build ./cmd/projectvault ./cmd/pvault
+go build ./cmd/projectvault     # server, commands and tray in one program
 ```
 
 Needs git 2.38 or newer on the server.

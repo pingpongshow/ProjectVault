@@ -2,9 +2,9 @@
 {{with .Data}}
 <section class="box">
   <h2>Check it out on a computer</h2>
-  <p>A copy to build and change locally, put back with <code>pvault return</code>. Several computers may have it at once; each return is merged.</p>
-  <pre class="code copy">pvault checkout {{$.Project}}</pre>
-  <p class="muted">First time on a computer: get <code>pvault</code> from <a href="/download/">{{.Server}}/download/</a>, run <code>pvault login {{.Server}}</code>, then approve it under Settings.</p>
+  <p>A copy to build and change locally, put back with <code>projectvault return</code>. Several computers may have it at once; each return is merged.</p>
+  <pre class="code copy">projectvault checkout {{$.Project}}</pre>
+  <p class="muted">First time on a computer: get <code>projectvault</code> from <a href="/download/">{{.Server}}/download/</a>, run <code>projectvault login {{.Server}}</code>, then approve it under Settings.</p>
 </section>
 <section class="box">
   <h2>On the share</h2>
@@ -14,7 +14,7 @@
 <section class="box">
   <h2>Plain git</h2>
   <pre class="code copy">{{.Clone}}</pre>
-  <p class="muted">Branch <code>{{.Branch}}</code>. Sign in with a device token as the password. Pushing to <code>{{.Branch}}</code> isn't allowed: use <code>pvault return</code>.</p>
+  <p class="muted">Branch <code>{{.Branch}}</code>. Sign in with a device token as the password. Pushing to <code>{{.Branch}}</code> isn't allowed: use <code>projectvault return</code>.</p>
 </section>
 {{end}}
 {{end}}

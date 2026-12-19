@@ -8,7 +8,7 @@
   {{if eq .State "conflict"}}
     <p><b>Conflict.</b> It was handed back, but the server changed the same places meanwhile. The work is kept here; <code>main</code> didn't move.</p>
     <p>Both changed: {{range $i, $f := .Conflicts}}{{if $i}}, {{end}}<code>{{$f}}</code>{{end}}</p>
-    <p>On {{.Device}}: <code>pvault sync</code>, fix the files, <code>pvault return</code>.</p>
+    <p>On {{.Device}}: <code>projectvault sync</code>, fix the files, <code>projectvault return</code>.</p>
     <details><summary>Server vs. handed back</summary>
     <pre class="diff">{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>
 {{end}}</pre></details>

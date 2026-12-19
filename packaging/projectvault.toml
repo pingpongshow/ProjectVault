@@ -2,7 +2,7 @@
 # there until the owner agrees.
 title = "ProjectVault"
 kind = "Server"
-about = "Keeps your software projects on the server with their full history, private files included, and publishes a filtered copy to GitHub. Computers check projects out and put them back with the pvault command."
+about = "Keeps your software projects on the server with their full history, private files included, and publishes a filtered copy to GitHub. Computers check projects out and put them back with the projectvault command."
 note = "The projects live in this app's own folder, so the Docker backup keeps them. To edit them over the network, switch on SMB for its folder under Shares, Docker. The first visit to its page sets the password."
 maker = "pingpongshow"
 licence = "MIT"

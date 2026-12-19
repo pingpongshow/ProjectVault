@@ -10,7 +10,7 @@
     <form method="post" action="/settings/refuse"><input type="hidden" name="code" value="{{.Code}}"><button class="quiet">Refuse</button></form>
   </div>
   {{end}}
-  {{if not .Devices}}<p class="muted">None yet. On a computer: <code>pvault login &lt;this page's address&gt;</code>.</p>{{end}}
+  {{if not .Devices}}<p class="muted">None yet. On a computer: <code>projectvault login &lt;this page's address&gt;</code>.</p>{{end}}
   <table class="list"><tbody>
   {{range .Devices}}
   <tr><td><b>{{.Name}}</b></td><td class="muted">added {{ago .Created}} · used {{ago .LastUsed}}</td>

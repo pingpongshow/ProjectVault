@@ -148,11 +148,11 @@ func Prepare(r gitx.Repo) error {
 // never deleted or replaced, so nothing handed back is ever lost.
 const preReceive = `#!/bin/sh
 # Written by ProjectVault. Pushes may only add work under refs/projectvault/;
-# main moves through "pvault return".
+# main moves through "projectvault return".
 while read old new ref; do
   case "$ref" in
     refs/projectvault/checkouts/*|refs/projectvault/import/*) ;;
-    *) echo "ProjectVault: pushing to $ref isn't allowed; use pvault return" >&2; exit 1 ;;
+    *) echo "ProjectVault: pushing to $ref isn't allowed; use projectvault return" >&2; exit 1 ;;
   esac
   case "$new" in
     *[!0]*) ;;

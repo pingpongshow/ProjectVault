@@ -1,6 +1,6 @@
 {{define "body"}}
 <h1>Projects</h1>
-{{if not .Data}}<p class="muted">No projects yet. Bring one in with <code>pvault import &lt;folder or zip&gt;</code>, or start an empty one below.</p>{{end}}
+{{if not .Data}}<p class="muted">No projects yet. Bring one in with <code>projectvault import &lt;folder or zip&gt;</code>, or start an empty one below.</p>{{end}}
 {{if .Data}}
 <table class="list">
 <thead><tr><th>Name</th><th>Last change</th><th>State</th></tr></thead>
@@ -24,6 +24,6 @@
   <input name="name" placeholder="name" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" required>
   <button>Make it</button>
 </form>
-<p class="muted">To bring in an existing project with its history and private files, use <code>pvault import</code> on the computer that has it.</p>
+<p class="muted">To bring in an existing project with its history and private files, use <code>projectvault import</code> on the computer that has it.</p>
 </details>
 {{end}}

@@ -15,20 +15,20 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Config is what pvault remembers between runs.
+// Config is what projectvault remembers between runs.
 type Config struct {
 	Server string `toml:"server,omitempty" json:"server"`
 	Device string `toml:"device,omitempty" json:"device"`
 	Folder string `toml:"folder,omitempty" json:"folder"` // where checkouts go
 }
 
-// ConfigKeys are the keys "pvault config" knows.
+// ConfigKeys are the keys "projectvault config" knows.
 var ConfigKeys = []string{"server", "device", "folder"}
 
-// ConfigDir is where pvault keeps its config (and, off macOS, the token).
-// PVAULT_CONFIG_DIR overrides it.
+// ConfigDir is where projectvault keeps its config (and, off macOS, the token).
+// PROJECTVAULT_CONFIG_DIR overrides it.
 func ConfigDir() (string, error) {
-	if d := os.Getenv("PVAULT_CONFIG_DIR"); d != "" {
+	if d := os.Getenv("PROJECTVAULT_CONFIG_DIR"); d != "" {
 		return filepath.Abs(d)
 	}
 	d, err := os.UserConfigDir()
@@ -60,7 +60,7 @@ func SaveConfig(dir string, c Config) error {
 		return err
 	}
 	var buf bytes.Buffer
-	buf.WriteString("# pvault settings. Change them with: pvault config <key> <value>\n")
+	buf.WriteString("# projectvault settings. Change them with: projectvault config <key> <value>\n")
 	if err := toml.NewEncoder(&buf).Encode(c); err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func (f FileTokens) Set(server, token string) error {
 		return err
 	}
 	var buf bytes.Buffer
-	buf.WriteString("# pvault device tokens: <server> <token>. Keep this file private.\n")
+	buf.WriteString("# projectvault device tokens: <server> <token>. Keep this file private.\n")
 	for s, t := range m {
 		if t != "" {
 			fmt.Fprintf(&buf, "%s %s\n", s, t)
@@ -318,10 +318,11 @@ func keychainSafe(s string) bool {
 	return true
 }
 
-// DefaultTokens is the token store for this OS.
+// DefaultTokens is the token store for this OS. With PROJECTVAULT_CONFIG_DIR
+// set, the token stays in that folder too (a separate setup, such as a test).
 func DefaultTokens(configDir string) TokenStore {
 	f := FileTokens{Path: filepath.Join(configDir, "token")}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" && os.Getenv("PROJECTVAULT_CONFIG_DIR") == "" {
 		if _, err := os.Stat(securityTool); err == nil {
 			return Keychain{Fallback: f}
 		}

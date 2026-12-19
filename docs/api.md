@@ -57,7 +57,7 @@ Checkout = {
 Starting a checkout saves the server's uncommitted edits as a commit first; `base`
 is the server's `main` after that. Several checkouts of one project may be open.
 
-### Return, step by step (what pvault does)
+### Return, step by step (what projectvault does)
 
 1. Commit all local changes (`git add -A`; `.gitignore` is respected).
 2. `git push <server>/git/<name> HEAD:refs/projectvault/checkouts/<id>` — plain
@@ -67,7 +67,7 @@ is the server's `main` after that. Several checkouts of one project may be open.
 3. `POST /api/checkouts/{id}/return`.
    - `returned`: done. The server's `main` (`head`) contains the work.
    - `conflict`: the work is kept on the server under the ref; `main` didn't move.
-     Next: `pvault sync` (fetch `main`, merge locally, resolve), then return again
+     Next: `projectvault sync` (fetch `main`, merge locally, resolve), then return again
      — the new push is a fast-forward of the ref.
 
 ## git

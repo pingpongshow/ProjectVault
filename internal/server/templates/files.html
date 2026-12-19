@@ -1,6 +1,6 @@
 {{define "body"}}
 {{with .Data}}
-{{if .Empty}}<p class="muted">No commits yet. Check it out with <code>pvault checkout {{$.Project}}</code>, or put files in its folder on the share and save a version under Changes.</p>{{else}}
+{{if .Empty}}<p class="muted">No commits yet. Check it out with <code>projectvault checkout {{$.Project}}</code>, or put files in its folder on the share and save a version under Changes.</p>{{else}}
 <p class="crumbs">
   <a href="/p/{{esc $.Project}}/files/{{esc .Rev}}/">{{$.Project}}</a>
   {{range crumbs .Path}} / <a href="/p/{{esc $.Project}}/files/{{esc $.Data.Rev}}/{{index . 1}}">{{index . 0}}</a>{{end}}

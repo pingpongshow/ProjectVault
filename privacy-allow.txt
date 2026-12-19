@@ -16,3 +16,9 @@ web@example.invalid
 192.168.1.20
 # The app's icon, drawn for the project:
 packaging/projectvault.png
+# Windows' published app ID of PowerShell, used to show notifications:
+1AC14E77-02E7-4E5D-B744-2EB1AE5198B7
+02E7-4E5D-B744-2EB1AE5198B7
+# Tray icons, drawn for the project:
+internal/tray/icons/color.png
+internal/tray/icons/template.png

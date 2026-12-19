@@ -20,8 +20,8 @@ import (
 	"github.com/pingpongshow/projectvault/internal/vault"
 )
 
-// Downloads is the folder of pvault builds served at /download/.
-var Downloads = "/usr/local/share/projectvault/pvault"
+// Downloads is the folder of projectvault builds served at /download/.
+var Downloads = "/usr/local/share/projectvault/downloads"
 
 // Server serves everything on one port.
 type Server struct {
@@ -53,7 +53,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	m := s.mux
-	// API for pvault.
+	// API for projectvault.
 	m.HandleFunc("POST /api/device/start", s.apiDeviceStart)
 	m.HandleFunc("POST /api/device/poll", s.apiDevicePoll)
 	m.HandleFunc("GET /api/whoami", s.device(s.apiWhoami))
@@ -67,7 +67,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/checkouts/{id}/end", s.device(s.apiEnd))
 	// git smart HTTP.
 	m.HandleFunc("/git/", s.git)
-	// pvault for other computers, before they are signed in.
+	// projectvault for other computers, before they are signed in.
 	if fi, err := os.Stat(Downloads); err == nil && fi.IsDir() {
 		m.Handle("GET /download/", http.StripPrefix("/download/", http.FileServer(http.Dir(Downloads))))
 	}
@@ -213,7 +213,7 @@ func (s *Server) device(h deviceHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		d := s.deviceOf(r)
 		if d == nil {
-			fail(w, http.StatusUnauthorized, "unauthorized", "not signed in: run pvault login")
+			fail(w, http.StatusUnauthorized, "unauthorized", "not signed in: run projectvault login")
 			return
 		}
 		h(w, r, d)
@@ -278,7 +278,7 @@ func (s *Server) apiDeviceStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad_request", "give the device a name, up to 64 characters")
 		return
 	}
-	code := strings.ToUpper(store.RandomID(5))
+	code := strings.ToUpper(store.RandomID(6)) // 8 characters
 	code = strings.NewReplacer("-", "X", "_", "Y").Replace(code)
 	code = code[:4] + "-" + code[4:]
 	secret := store.RandomID(24)
@@ -330,7 +330,7 @@ func (s *Server) apiDevicePoll(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case !found:
-		fail(w, http.StatusNotFound, "expired", "this sign-in expired or was refused; run pvault login again")
+		fail(w, http.StatusNotFound, "expired", "this sign-in expired or was refused; run projectvault login again")
 	case token == "":
 		writeJSON(w, http.StatusAccepted, map[string]string{"state": "waiting"})
 	default:

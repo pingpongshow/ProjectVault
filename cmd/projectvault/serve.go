@@ -1,11 +1,8 @@
-// Command projectvault is the ProjectVault server: web UI, API, git over HTTP
-// and publishing to GitHub, on one port.
 package main
 
 import (
 	"errors"
 	"flag"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -18,8 +15,6 @@ import (
 	"github.com/pingpongshow/projectvault/internal/vault"
 )
 
-var version = "dev"
-
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
@@ -27,21 +22,15 @@ func env(k, d string) string {
 	return d
 }
 
-func main() {
-	data := flag.String("data", env("PV_DATA", "/data"), "folder for projects and the app's state")
-	listen := flag.String("listen", env("PV_LISTEN", ":7700"), "address to listen on")
-	name := flag.String("name", env("PV_PUBLISH_NAME", "pingpongshow"), "name on public commits and on the server's own commits")
-	email := flag.String("email", env("PV_PUBLISH_EMAIL", "238887038+pingpongshow@users.noreply.github.com"), "email on public commits and on the server's own commits")
-	share := flag.String("share", env("PV_SHARE_URL", ""), "where the projects folder is on the network share, such as smb://server/projectvault/projects")
-	showVersion := flag.Bool("version", false, "print the version")
-	flag.Parse()
-	if *showVersion {
-		fmt.Println(version)
-		return
-	}
-	if len(flag.Args()) > 0 && flag.Arg(0) != "serve" {
-		log.Fatalf("unknown command %q (the only one is serve)", flag.Arg(0))
-	}
+// serve runs the server: web UI, API, git over HTTP and publishing, on one port.
+func serve(args []string) int {
+	fs := flag.NewFlagSet("projectvault serve", flag.ExitOnError)
+	data := fs.String("data", env("PV_DATA", "/data"), "folder for projects and the app's state")
+	listen := fs.String("listen", env("PV_LISTEN", ":7700"), "address to listen on")
+	name := fs.String("name", env("PV_PUBLISH_NAME", "pingpongshow"), "name on public commits and on the server's own commits")
+	email := fs.String("email", env("PV_PUBLISH_EMAIL", "238887038+pingpongshow@users.noreply.github.com"), "email on public commits and on the server's own commits")
+	share := fs.String("share", env("PV_SHARE_URL", ""), "where the projects folder is on the network share, such as smb://server/projectvault/projects")
+	_ = fs.Parse(args)
 
 	projects := filepath.Join(*data, "projects")
 	if err := os.MkdirAll(projects, 0o775); err != nil {
@@ -98,4 +87,5 @@ func main() {
 	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	return 0
 }

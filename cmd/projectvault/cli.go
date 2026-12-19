@@ -1,5 +1,6 @@
-// Command pvault checks ProjectVault projects out to this computer and hands
-// the work back.
+// Command projectvault is ProjectVault in one program: the server
+// (projectvault serve), the commands that check projects out to a computer and
+// hand the work back, and a small tray app (projectvault tray).
 package main
 
 import (
@@ -13,24 +14,41 @@ import (
 	"github.com/pingpongshow/projectvault/internal/client"
 )
 
-const usage = `pvault: work on ProjectVault projects on this computer.
+const usage = `projectvault: work on ProjectVault projects on this computer.
 
-  pvault login <server-url> [--name DEVICE]   sign this computer in
-  pvault list                                 projects on the server
-  pvault checkout <name> [dir]                copy a project here to work on
-  pvault status                               where this checkout stands
-  pvault sync                                 take in the server's changes
-  pvault return [-m msg] [--keep]             hand the work back (removes the folder unless --keep)
-  pvault publish [name] [--dry-run]           publish to GitHub
-  pvault open [name]                          open the project's page
-  pvault config [key [value]]                 show or set: server, device, folder
+  projectvault login <server-url> [--name DEVICE]  sign this computer in
+  projectvault list                                projects on the server
+  projectvault checkout <name> [dir]               copy a project here to work on
+  projectvault checkouts                           what this computer has checked out
+  projectvault status                              where this checkout stands
+  projectvault sync                                take in the server's changes
+  projectvault return [-m msg] [--keep]            hand the work back (removes the folder unless --keep)
+  projectvault publish [name] [--dry-run]          publish to GitHub
+  projectvault open [name]                         open the project's web page
+  projectvault config [key [value]]                show or set: server, device, folder
+  projectvault tray [--login on|off]               the menu-bar / tray app
+  projectvault serve                               run the server (in its container)
 
 Every command takes --json. Exit codes: 0 ok, 1 error, 2 refused (conflict,
 check failed, unresolved).
 `
 
+var version = "dev"
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "serve":
+			os.Exit(serve(args[1:]))
+		case "tray":
+			os.Exit(trayCmd(args[1:]))
+		case "version", "--version", "-version":
+			fmt.Println(version)
+			return
+		}
+	}
+	os.Exit(run(args, os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -39,7 +57,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	cmd, args := args[0], args[1:]
-	fs := flag.NewFlagSet("pvault "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet("projectvault "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "machine-readable output")
 	var name, msg *string
@@ -52,9 +70,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		keep = fs.Bool("keep", false, "keep the local folder")
 	case "publish":
 		dry = fs.Bool("dry-run", false, "check only, don't push")
-	case "list", "checkout", "status", "sync", "open", "config":
+	case "list", "checkout", "checkouts", "status", "sync", "open", "config":
 	default:
-		fmt.Fprintf(stderr, "pvault: unknown command %q\n\n%s", cmd, usage)
+		fmt.Fprintf(stderr, "projectvault: unknown command %q\n\n%s", cmd, usage)
 		return client.ExitError
 	}
 	pos, err := parse(fs, args)
@@ -64,10 +82,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return client.ExitError
 	}
-	max := map[string]int{"login": 1, "list": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2}[cmd]
+	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2}[cmd]
 	min := map[string]int{"login": 1, "checkout": 1}[cmd]
 	if len(pos) < min || len(pos) > max {
-		fmt.Fprintf(stderr, "pvault %s: wrong number of arguments\n\n%s", cmd, usage)
+		fmt.Fprintf(stderr, "projectvault %s: wrong number of arguments\n\n%s", cmd, usage)
 		return client.ExitError
 	}
 	arg := func(i int) string {
@@ -90,6 +108,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		res, err = c.Login(arg(0), *name)
 	case "list":
 		res, err = c.List()
+	case "checkouts":
+		res, err = c.Checkouts()
 	case "checkout":
 		res, err = c.Checkout(arg(0), arg(1))
 	case "status":

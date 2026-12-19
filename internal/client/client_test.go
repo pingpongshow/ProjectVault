@@ -21,7 +21,7 @@ import (
 func TestMain(m *testing.M) {
 	// Keep the user's own git settings out of the tests; git here runs with
 	// an identity from the environment and an empty global config.
-	tmp, err := os.MkdirTemp("", "pvault-test-")
+	tmp, err := os.MkdirTemp("", "projectvault-test-")
 	if err != nil {
 		panic(err)
 	}
@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 		"GIT_CONFIG_NOSYSTEM": "1",
 		"GIT_AUTHOR_NAME":     "Tester", "GIT_AUTHOR_EMAIL": "tester@example.invalid",
 		"GIT_COMMITTER_NAME": "Tester", "GIT_COMMITTER_EMAIL": "tester@example.invalid",
-		"PVAULT_CONFIG_DIR": filepath.Join(tmp, "unused-config"),
+		"PROJECTVAULT_CONFIG_DIR": filepath.Join(tmp, "unused-config"),
 	} {
 		os.Setenv(k, v)
 	}
@@ -330,7 +330,7 @@ func TestConflictSyncResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.State != "conflict" || !slices.Equal(st.Conflicts, []string{"a.txt"}) || st.ServerAhead != 1 || st.Next != "pvault sync, fix, pvault return" {
+	if st.State != "conflict" || !slices.Equal(st.Conflicts, []string{"a.txt"}) || st.ServerAhead != 1 || st.Next != "projectvault sync, fix, projectvault return" {
 		t.Fatalf("%+v", st)
 	}
 
