@@ -195,9 +195,10 @@ func TestUIAuthAndPages(t *testing.T) {
 		return resp
 	}
 	get("/", 200, "Welcome to ProjectVault") // redirected to setup
-	post("/setup", url.Values{"password": {"short"}, "again": {"short"}}, "")
+	get("/setup", 200, `minlength="8"`)
+	post("/setup", url.Values{"password": {"seven77"}, "again": {"seven77"}}, "") // 7: refused
 	get("/", 200, "Welcome")
-	post("/setup", url.Values{"password": {"long enough pw"}, "again": {"long enough pw"}}, "")
+	post("/setup", url.Values{"password": {"eight888"}, "again": {"eight888"}}, "") // 8: taken
 	get("/", 200, "No projects yet")
 	// A form from another site is refused.
 	if resp := post("/new", url.Values{"name": {"evil"}}, "http://elsewhere.example"); resp.StatusCode != 403 {
@@ -218,6 +219,19 @@ func TestUIAuthAndPages(t *testing.T) {
 	get("/p/demo/work", 200, "projectvault checkout demo")
 	get("/settings", 200, "MacBook")
 	get("/p/nope", 404, "")
+	pwIs := func(pw string) bool {
+		ok := false
+		e.srv.Store.View(func(st *store.State) { ok = store.CheckPassword(st.PasswordHash, pw) })
+		return ok
+	}
+	post("/settings/password", url.Values{"old": {"eight888"}, "new": {"short77"}, "again": {"short77"}}, "")
+	if !pwIs("eight888") {
+		t.Fatal("a 7-character password was taken")
+	}
+	post("/settings/password", url.Values{"old": {"eight888"}, "new": {"newpass8"}, "again": {"newpass8"}}, "")
+	if !pwIs("newpass8") {
+		t.Fatal("an 8-character password wasn't taken")
+	}
 	// Signed out: pages send you to sign in.
 	post("/signout", nil, "")
 	get("/p/demo", 200, "Sign in")

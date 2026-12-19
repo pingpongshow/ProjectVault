@@ -38,8 +38,8 @@
   <h2>Password</h2>
   <form method="post" action="/settings/password" class="stack narrow">
     <label>Current <input type="password" name="old" autocomplete="current-password" required></label>
-    <label>New <input type="password" name="new" autocomplete="new-password" minlength="10" required></label>
-    <label>Again <input type="password" name="again" autocomplete="new-password" minlength="10" required></label>
+    <label>New <input type="password" name="new" autocomplete="new-password" minlength="{{minpw}}" required></label>
+    <label>Again <input type="password" name="again" autocomplete="new-password" minlength="{{minpw}}" required></label>
     <button>Change</button>
   </form>
 </section>

@@ -3,8 +3,8 @@
 <h1>Welcome to ProjectVault</h1>
 <p>Set the password for this page. There is one owner; devices sign in with <code>projectvault login</code> and are approved here.</p>
 <form method="post" action="/setup" class="stack">
-  <label>Password <input type="password" name="password" autocomplete="new-password" minlength="10" required autofocus></label>
-  <label>Again <input type="password" name="again" autocomplete="new-password" minlength="10" required></label>
+  <label>Password <input type="password" name="password" autocomplete="new-password" minlength="{{minpw}}" required autofocus></label>
+  <label>Again <input type="password" name="again" autocomplete="new-password" minlength="{{minpw}}" required></label>
   <button>Set password</button>
 </form>
 </section>

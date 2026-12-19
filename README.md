@@ -23,7 +23,7 @@ docker run -d --name projectvault -p 7700:7700 -v /mnt/docker/projectvault:/data
   --user 99:100 ghcr.io/pingpongshow/projectvault:latest
 ```
 
-Open `http://<server>:7700/`; the first visit sets the password. On ArkNAS it is
+Open `http://<server>:7700/`; the first visit sets the password (at least 8 characters). On ArkNAS it is
 an app in the list; `packaging/projectvault.toml` is its entry.
 
 | Setting | Default | |

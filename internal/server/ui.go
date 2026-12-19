@@ -26,7 +26,13 @@ var uiFiles embed.FS
 
 var pages = map[string]*template.Template{}
 
+// MinPassword is the shortest owner password taken.
+const MinPassword = 8
+
+var tooShort = fmt.Sprintf("Use at least %d characters, the same twice.", MinPassword)
+
 var funcs = template.FuncMap{
+	"minpw": func() int { return MinPassword },
 	"short": func(s string) string {
 		if len(s) > 10 {
 			return s[:10]
@@ -233,8 +239,8 @@ func (s *Server) setupPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pw, pw2 := r.FormValue("password"), r.FormValue("again")
-	if len(pw) < 10 || pw != pw2 {
-		s.render(w, "setup", page{Title: "Set a password", Bare: true, Error: "Use at least 10 characters, the same twice."})
+	if len(pw) < MinPassword || pw != pw2 {
+		s.render(w, "setup", page{Title: "Set a password", Bare: true, Error: tooShort})
 		return
 	}
 	h, err := store.HashPassword(pw)
@@ -968,8 +974,8 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 			back(w, r, "/settings", "The current password is wrong.")
 			return
 		}
-		if len(pw) < 10 || pw != pw2 {
-			back(w, r, "/settings", "Use at least 10 characters, the same twice.")
+		if len(pw) < MinPassword || pw != pw2 {
+			back(w, r, "/settings", tooShort)
 			return
 		}
 		h, err := store.HashPassword(pw)
