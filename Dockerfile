@@ -1,11 +1,13 @@
 # ProjectVault server. Build: docker build -t ghcr.io/pingpongshow/projectvault .
-FROM golang:1.26-bookworm AS build
+# The build stage runs natively and cross-compiles, so other platforms build fast.
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/projectvault ./cmd/projectvault \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/projectvault ./cmd/projectvault \
  && for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do \
       os=${t%/*}; arch=${t#*/}; ext=; [ "$os" = windows ] && ext=.exe; \
       CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/downloads/projectvault-$os-$arch$ext ./cmd/projectvault; \

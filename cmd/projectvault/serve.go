@@ -78,6 +78,7 @@ func serve(args []string) int {
 		return publish.Publish(r, project, opts(dry))
 	}
 
+	listenAdmin(srv)
 	hs := &http.Server{
 		Addr:              *listen,
 		Handler:           srv,

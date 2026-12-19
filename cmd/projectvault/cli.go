@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/pingpongshow/projectvault/internal/client"
 )
@@ -25,12 +26,14 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
   projectvault return [-m msg] [--keep]            hand the work back (removes the folder unless --keep)
   projectvault publish [name] [--dry-run]          publish to GitHub
   projectvault import <folder|zip> [--name N] [--git-dir DIR] [--unsure private|leave] [--dry-run]
+          [--never PATTERN ...] [--github URL]
                                                    bring a project in, with its history and private files
   projectvault import --each <folder> [...]        import every folder and zip in a folder
   projectvault open [name]                         open the project's web page
   projectvault config [key [value]]                show or set: server, device, folder
   projectvault tray [--login on|off]               the menu-bar / tray app
   projectvault serve                               run the server (in its container)
+  projectvault admin pending | approve CODE        approve a sign-in, inside the server's container
 
 Every command takes --json. Exit codes: 0 ok, 1 error, 2 refused (conflict,
 check failed, unresolved).
@@ -44,6 +47,8 @@ func main() {
 		switch args[0] {
 		case "serve":
 			os.Exit(serve(args[1:]))
+		case "admin":
+			os.Exit(admin(args[1:]))
 		case "tray":
 			os.Exit(trayCmd(args[1:]))
 		case "version", "--version", "-version":
@@ -67,6 +72,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var keep, dry *bool
 	var gitDir, unsure *string
 	var each *bool
+	var never []string
+	var github *string
 	switch cmd {
 	case "login":
 		name = fs.String("name", "", "name of this computer")
@@ -81,6 +88,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		unsure = fs.String("unsure", "", "for items that need a choice: private or leave")
 		dry = fs.Bool("dry-run", false, "report only, send nothing")
 		each = fs.Bool("each", false, "import every folder and .zip inside the folder given")
+		fs.Var((*listFlag)(&never), "never", "a never-public rule (gitignore pattern); may be repeated")
+		github = fs.String("github", "", "the public GitHub repository, if the history doesn't name it")
 	case "list", "checkout", "checkouts", "status", "sync", "open", "config":
 	default:
 		fmt.Fprintf(stderr, "projectvault: unknown command %q\n\n%s", cmd, usage)
@@ -137,7 +146,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if *unsure != "" && *unsure != "private" && *unsure != "leave" {
 			return fail(stdout, stderr, *jsonOut, errors.New("--unsure is private or leave"))
 		}
-		o := client.ImportOptions{Name: *name, GitDir: *gitDir, Unsure: *unsure, Dry: *dry}
+		o := client.ImportOptions{Name: *name, GitDir: *gitDir, Unsure: *unsure, Dry: *dry, Never: never, GitHub: *github}
 		if !*jsonOut && isTerminal(os.Stdin) {
 			o.Ask = client.AskOnTerminal(os.Stdin, stdout)
 		}
@@ -164,6 +173,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()

@@ -23,6 +23,8 @@ type ImportOptions struct {
 	Name   string                     // project name; default: the folder's or zip's name
 	GitDir string                     // a separate git folder with the project's history (--git-dir)
 	Unsure string                     // "private" or "leave": what to do with files that need a choice
+	Never  []string                   // more never-public rules (gitignore patterns); untracked matches become private files
+	GitHub string                     // the public repository, when the history has no GitHub origin
 	Dry    bool                       // report only
 	Ask    func(question string) bool // asks a person; nil when nobody can answer
 }
@@ -183,6 +185,9 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 			return res, err
 		}
 	}
+	if err := settle(g); err != nil {
+		return res, err
+	}
 	head, _ := g.head()
 	res.Branch = "main"
 	if b, err := g.line("symbolic-ref", "--short", "HEAD"); err == nil && b != "" {
@@ -195,6 +200,24 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 		}
 		if u, err := g.line("remote", "get-url", "origin"); err == nil {
 			res.GitHub = githubURL(u)
+		}
+	}
+
+	if o.GitHub != "" {
+		if res.GitHub = githubURL(o.GitHub); res.GitHub == "" {
+			return res, fmt.Errorf("%s isn't a GitHub repository address", o.GitHub)
+		}
+	}
+	// Never-public patterns: files they match that git doesn't track become
+	// ignored here (in the copy), so they go in as private files.
+	if len(o.Never) > 0 {
+		f, err := os.OpenFile(filepath.Join(work, ".git", "info", "exclude"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = f.WriteString("\n" + strings.Join(o.Never, "\n") + "\n")
+			f.Close()
+		}
+		if err != nil {
+			return res, err
 		}
 	}
 
@@ -277,6 +300,7 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 	}
 	res.Unsure = nonNilItems(keep)
 	sort.Slice(res.Private, func(i, j int) bool { return res.Private[i].Path < res.Private[j].Path })
+	res.Rules = append(res.Rules, o.Never...)
 	for _, it := range res.Private {
 		r := "/" + it.Path
 		if it.Dir {
@@ -351,11 +375,29 @@ func (c *Client) adoptGitDir(g gitRun, from, to string) error {
 	if err := copyTree(from, to); err != nil {
 		return err
 	}
-	for _, k := range []string{"core.worktree"} {
-		_, _ = g.run("config", "--unset", k)
-	}
-	_, err := g.run("config", "core.bare", "false")
+	// Edit the copy's config file directly: it may still name the original
+	// working folder as its worktree.
+	cfg := filepath.Join(to, "config")
+	_, _ = g.run("config", "--file", cfg, "--unset-all", "core.worktree")
+	_, err := g.run("config", "--file", cfg, "core.bare", "false")
 	return err
+}
+
+// settle makes a copied history usable: it drops lock files the original may
+// have held while it was copied, and checks that every ref's history is whole
+// (a commit made during the copy can leave a ref without its objects).
+func settle(g gitRun) error {
+	gd := filepath.Join(g.dir, ".git")
+	_ = filepath.WalkDir(gd, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".lock") {
+			os.Remove(p)
+		}
+		return nil
+	})
+	if _, err := g.run("fsck", "--connectivity-only", "--no-dangling", "--no-progress"); err != nil {
+		return fmt.Errorf("the copied history isn't whole (it may have changed while it was copied); try again: %w", err)
+	}
+	return nil
 }
 
 // importCommits records uncommitted work and the private files.

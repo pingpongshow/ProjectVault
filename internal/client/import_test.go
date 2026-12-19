@@ -72,7 +72,7 @@ func master(t *testing.T) string {
 	git(t, dir, "branch", "idea")
 	git(t, dir, "remote", "add", "origin", "https://github.com/someone/gadget.git")
 	write(t, dir, "main.go", "package main\n\nfunc main() { println(1) }\n") // not committed
-	write(t, dir, "new.txt", "new\n")                                          // not added
+	write(t, dir, "new.txt", "new\n")                                        // not added
 	write(t, dir, "PLAN.md", "private plan\n")
 	write(t, dir, "notes/a.md", "note\n")
 	write(t, dir, "build/out.bin", "junk\n")
@@ -256,5 +256,36 @@ func TestImportEach(t *testing.T) {
 		if !exists(filepath.Join(e.v.Root, n, ".projectvault.toml")) {
 			t.Fatalf("%s not imported", n)
 		}
+	}
+}
+
+func TestImportNeverAndLocks(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	src := master(t)
+	write(t, src, "TESTED.md", "what was tried\n")   // not ignored, not tracked
+	write(t, src, "test/hw/restarts-1.txt", "log\n") // the same
+	write(t, src, ".git/index.lock", "")             // a commit under way in the original
+	before := fingerprint(t, src)
+	res, err := c.Import(src, ImportOptions{Never: []string{"/TESTED.md", "test/hw/restarts-*.txt"}, GitHub: "https://github.com/someone/other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint(t, src) != before {
+		t.Fatal("the source changed")
+	}
+	srv := filepath.Join(e.v.Root, "Gadget")
+	rules := read(t, srv, ".projectvault.toml")
+	for _, want := range []string{`"/TESTED.md"`, `"test/hw/restarts-*.txt"`, `"https://github.com/someone/other"`} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("rules lack %s:\n%s", want, rules)
+		}
+	}
+	// They went in with the private files, not with the work not yet committed.
+	if out := git(t, srv, "show", "--name-only", "--format=", "HEAD~1"); strings.Contains(out, "TESTED.md") || strings.Contains(out, "restarts") {
+		t.Fatalf("committed as ordinary work: %s", out)
+	}
+	if read(t, srv, "TESTED.md") != "what was tried\n" || res.GitHub != "https://github.com/someone/other" {
+		t.Fatal("TESTED.md missing")
 	}
 }
