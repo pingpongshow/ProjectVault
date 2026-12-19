@@ -50,6 +50,7 @@ projectvault publish [name] [--dry-run]
 projectvault open [name]
 projectvault config [key [value]]         # server, device, folder
 projectvault checkouts                    # what this computer has checked out
+projectvault import <folder|zip> [--dry-run]   # bring a project in, history and private files too
 projectvault tray [--login on|off]        # the menu-bar / tray app
 projectvault serve                        # the server
 ```
@@ -61,6 +62,18 @@ Several computers may have a project at once. Each return is merged on the
 server. If the same lines changed, the return is refused, the work is kept on the
 server, and `projectvault sync` brings the conflict to the computer to resolve. Nothing
 handed back is ever deleted or replaced.
+
+## Bringing projects in
+
+`projectvault import <folder|zip>` copies the project to a temporary folder and
+works only on the copy: the original is never changed. Its git history comes
+across with all branches and tags (a `.git` file or `--git-dir DIR` points to a
+history kept elsewhere). Uncommitted work becomes a commit "Work not yet
+committed". Files git ignored are added as private files, and the rules mark them
+never public; build output (`node_modules`, `build`, `.DS_Store`, …) is left out.
+Large files and nested repositories need a choice: asked at the terminal, or
+given with `--unsure private|leave`. `--dry-run` shows all this and sends nothing;
+`--each <folder>` imports every folder and zip in a folder.
 
 ## Public rules
 

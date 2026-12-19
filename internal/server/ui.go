@@ -701,16 +701,16 @@ func (s *Server) checkoutPost(w http.ResponseWriter, r *http.Request) {
 // ---- public
 
 type publicData struct {
-	Rules     string
-	GitHub    string
-	Files     []entry
-	Base      string
-	Pushed    string
-	Result    *publish.Result
-	Message   string
-	Differs   bool
-	DiffStat  string
-	HasToken  bool
+	Rules    string
+	GitHub   string
+	Files    []entry
+	Base     string
+	Pushed   string
+	Result   *publish.Result
+	Message  string
+	Differs  bool
+	DiffStat string
+	HasToken bool
 }
 
 // PublishOptions gives the options of a publish; set by main.

@@ -51,8 +51,8 @@ type Matcher struct {
 }
 
 type pattern struct {
-	re     *regexp.Regexp
-	neg    bool
+	re      *regexp.Regexp
+	neg     bool
 	dirOnly bool
 }
 

@@ -15,7 +15,7 @@ const (
 	DoReturn   = "return"
 	DoFolder   = "folder"
 	DoClaude   = "claude"
-	DoPage     = "page"     // a project's web page
+	DoPage     = "page" // a project's web page
 	DoCheckout = "checkout"
 	DoHome     = "home" // the server's web page
 	DoRefresh  = "refresh"

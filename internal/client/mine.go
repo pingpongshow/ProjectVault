@@ -14,9 +14,9 @@ type Mine struct {
 	Project     string   `json:"project"`
 	Checkout    string   `json:"checkout"`
 	Folder      string   `json:"folder"`
-	State       string   `json:"state"`       // open or conflict (on the server)
-	Missing     bool     `json:"missing"`     // the folder isn't there
-	Unsaved     int      `json:"unsaved"`     // files not committed
+	State       string   `json:"state"`        // open or conflict (on the server)
+	Missing     bool     `json:"missing"`      // the folder isn't there
+	Unsaved     int      `json:"unsaved"`      // files not committed
 	NotReturned int      `json:"not_returned"` // commits the server doesn't have
 	Conflicts   []string `json:"conflicts"`
 	Merging     bool     `json:"merging"`

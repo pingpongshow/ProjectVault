@@ -24,6 +24,9 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
   projectvault sync                                take in the server's changes
   projectvault return [-m msg] [--keep]            hand the work back (removes the folder unless --keep)
   projectvault publish [name] [--dry-run]          publish to GitHub
+  projectvault import <folder|zip> [--name N] [--git-dir DIR] [--unsure private|leave] [--dry-run]
+                                                   bring a project in, with its history and private files
+  projectvault import --each <folder> [...]        import every folder and zip in a folder
   projectvault open [name]                         open the project's web page
   projectvault config [key [value]]                show or set: server, device, folder
   projectvault tray [--login on|off]               the menu-bar / tray app
@@ -62,6 +65,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "machine-readable output")
 	var name, msg *string
 	var keep, dry *bool
+	var gitDir, unsure *string
+	var each *bool
 	switch cmd {
 	case "login":
 		name = fs.String("name", "", "name of this computer")
@@ -70,6 +75,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		keep = fs.Bool("keep", false, "keep the local folder")
 	case "publish":
 		dry = fs.Bool("dry-run", false, "check only, don't push")
+	case "import":
+		name = fs.String("name", "", "project name (default: the folder's name)")
+		gitDir = fs.String("git-dir", "", "a separate git folder with the history")
+		unsure = fs.String("unsure", "", "for items that need a choice: private or leave")
+		dry = fs.Bool("dry-run", false, "report only, send nothing")
+		each = fs.Bool("each", false, "import every folder and .zip inside the folder given")
 	case "list", "checkout", "checkouts", "status", "sync", "open", "config":
 	default:
 		fmt.Fprintf(stderr, "projectvault: unknown command %q\n\n%s", cmd, usage)
@@ -82,8 +93,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return client.ExitError
 	}
-	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2}[cmd]
-	min := map[string]int{"login": 1, "checkout": 1}[cmd]
+	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2, "import": 1}[cmd]
+	min := map[string]int{"login": 1, "checkout": 1, "import": 1}[cmd]
 	if len(pos) < min || len(pos) > max {
 		fmt.Fprintf(stderr, "projectvault %s: wrong number of arguments\n\n%s", cmd, usage)
 		return client.ExitError
@@ -122,6 +133,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		res, err = c.Publish(arg(0), *dry)
 	case "open":
 		res, err = c.OpenPage(arg(0))
+	case "import":
+		if *unsure != "" && *unsure != "private" && *unsure != "leave" {
+			return fail(stdout, stderr, *jsonOut, errors.New("--unsure is private or leave"))
+		}
+		o := client.ImportOptions{Name: *name, GitDir: *gitDir, Unsure: *unsure, Dry: *dry}
+		if !*jsonOut && isTerminal(os.Stdin) {
+			o.Ask = client.AskOnTerminal(os.Stdin, stdout)
+		}
+		if *each {
+			if *name != "" || *gitDir != "" {
+				return fail(stdout, stderr, *jsonOut, errors.New("--name and --git-dir are for one project, not --each"))
+			}
+			res, err = c.ImportEach(arg(0), o)
+		} else {
+			res, err = c.Import(arg(0), o)
+		}
 	case "config":
 		var v *string
 		if len(pos) == 2 {
@@ -136,6 +163,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		writeJSON(stdout, res)
 	}
 	return 0
+}
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // parse lets flags come before, between or after the other arguments.

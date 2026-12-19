@@ -123,7 +123,7 @@ func (v *Vault) Create(name string) error {
 // Prepare sets the repository settings the app relies on.
 func Prepare(r gitx.Repo) error {
 	for _, kv := range [][2]string{
-		{"core.fileMode", "false"},          // SMB loses exec bits; the index keeps them
+		{"core.fileMode", "false"},              // SMB loses exec bits; the index keeps them
 		{"receive.denyCurrentBranch", "refuse"}, // main moves only through a return
 		{"uploadpack.allowAnySHA1InWant", "true"},
 	} {
@@ -545,4 +545,69 @@ func (v *Vault) CommitFile(name, path string, text []byte, message string) error
 // The caller holds the project's lock.
 func (v *Vault) SaveEdits(r gitx.Repo) (string, error) {
 	return v.saveEdits(r, "Edits on the server")
+}
+
+// ImportRef is where an import pushes a ref before FinishImport takes it in:
+// refs/heads/x goes to refs/projectvault/import/heads/x.
+const ImportRef = "refs/projectvault/import/"
+
+// ErrNotEmpty means a project already has history.
+var ErrNotEmpty = errors.New("this project has history already; import only into a new, empty project")
+
+// FinishImport makes what an import pushed the project's history: its branches
+// and tags, with branch checked out in the server's folder. Only an empty
+// project can take an import.
+func (v *Vault) FinishImport(name, branch string) error {
+	r, err := v.Repo(name)
+	if err != nil {
+		return err
+	}
+	defer v.Lock(name)()
+	if head, err := r.Head(); err != nil {
+		return err
+	} else if head != "" {
+		return ErrNotEmpty
+	}
+	if ch, _ := r.Changed(); len(ch) > 0 {
+		return ErrNotEmpty
+	}
+	out, err := r.Line("for-each-ref", "--format=%(refname) %(objectname)", ImportRef)
+	if err != nil {
+		return err
+	}
+	if out == "" {
+		return errors.New("nothing was pushed for the import")
+	}
+	var refs [][2]string
+	for _, l := range strings.Split(out, "\n") {
+		ref, sha, _ := strings.Cut(l, " ")
+		refs = append(refs, [2]string{"refs/" + strings.TrimPrefix(ref, ImportRef), sha})
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	found := false
+	for _, rs := range refs {
+		if rs[0] == "refs/heads/"+branch {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("the import has no branch %q", branch)
+	}
+	for _, rs := range refs {
+		if _, err := r.Run(nil, "update-ref", rs[0], rs[1]); err != nil {
+			return err
+		}
+	}
+	if _, err := r.Run(nil, "symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
+		return err
+	}
+	if _, err := r.Run(nil, "reset", "-q", "--hard"); err != nil {
+		return err
+	}
+	for _, rs := range refs {
+		_, _ = r.Run(nil, "update-ref", "-d", ImportRef+strings.TrimPrefix(rs[0], "refs/"))
+	}
+	return nil
 }

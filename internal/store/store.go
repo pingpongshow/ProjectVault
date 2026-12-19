@@ -42,9 +42,9 @@ type Pending struct {
 // Checkout states.
 const (
 	OpenState = "open"
-	Conflict = "conflict"
-	Returned = "returned"
-	Ended    = "ended"
+	Conflict  = "conflict"
+	Returned  = "returned"
+	Ended     = "ended"
 )
 
 // Checkout is one copy of a project on a computer.
@@ -59,9 +59,9 @@ type Checkout struct {
 	LastSeen  time.Time `json:"last_seen"`
 	State     string    `json:"state"`
 	Conflicts []string  `json:"conflicts,omitempty"`
-	Handed    string    `json:"handed,omitempty"`  // last commit handed back
-	Merged    string    `json:"merged,omitempty"`  // commit on main that took it in
-	Branch    string    `json:"branch,omitempty"`  // "Keep as a branch"
+	Handed    string    `json:"handed,omitempty"` // last commit handed back
+	Merged    string    `json:"merged,omitempty"` // commit on main that took it in
+	Branch    string    `json:"branch,omitempty"` // "Keep as a branch"
 	Closed    time.Time `json:"closed,omitempty"`
 }
 

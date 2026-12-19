@@ -62,6 +62,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/projects/{name}", s.device(s.apiProject))
 	m.HandleFunc("POST /api/projects/{name}/checkouts", s.device(s.apiCheckout))
 	m.HandleFunc("POST /api/projects/{name}/publish", s.device(s.apiPublish))
+	m.HandleFunc("POST /api/projects/{name}/import", s.device(s.apiImport))
 	m.HandleFunc("GET /api/checkouts/{id}", s.device(s.apiCheckoutGet))
 	m.HandleFunc("POST /api/checkouts/{id}/return", s.device(s.apiReturn))
 	m.HandleFunc("POST /api/checkouts/{id}/end", s.device(s.apiEnd))
@@ -100,6 +101,8 @@ func failErr(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, vault.ErrExists):
 		fail(w, http.StatusConflict, "exists", err.Error())
+	case errors.Is(err, vault.ErrNotEmpty):
+		fail(w, http.StatusConflict, "not_empty", err.Error())
 	case errors.Is(err, vault.ErrReturned):
 		fail(w, http.StatusConflict, "returned", err.Error())
 	case errors.Is(err, vault.ErrNothing):
@@ -442,9 +445,9 @@ func (s *Server) apiCheckout(w http.ResponseWriter, r *http.Request, d *store.De
 
 type checkoutInfo struct {
 	store.Checkout
-	Ref         string   `json:"ref"`
-	ServerAhead int      `json:"server_ahead"`  // commits on main that the base lacks
-	ServerEdits []string `json:"server_edits"` // uncommitted edits on the server
+	Ref         string           `json:"ref"`
+	ServerAhead int              `json:"server_ahead"` // commits on main that the base lacks
+	ServerEdits []string         `json:"server_edits"` // uncommitted edits on the server
 	Others      []store.Checkout `json:"others"`
 }
 
@@ -530,4 +533,25 @@ func (s *Server) apiEnd(w http.ResponseWriter, r *http.Request, d *store.Device)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"state": "ended"})
+}
+
+func (s *Server) apiImport(w http.ResponseWriter, r *http.Request, d *store.Device) {
+	var in struct {
+		Branch string `json:"branch"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	name := r.PathValue("name")
+	if err := s.V.FinishImport(name, in.Branch); err != nil {
+		failErr(w, err)
+		return
+	}
+	st, err := s.V.ProjectStatus(name)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }

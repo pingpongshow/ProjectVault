@@ -2,9 +2,9 @@ package publish
 
 import (
 	"encoding/base64"
-	"os"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/pingpongshow/projectvault/internal/gitx"

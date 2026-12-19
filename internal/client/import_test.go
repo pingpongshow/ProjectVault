@@ -1,0 +1,260 @@
+package client
+
+import (
+	"archive/zip"
+	"crypto/sha256"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// fingerprint lists every file under dir with its mode, size and content hash,
+// to show that an import didn't change its source.
+func fingerprint(t *testing.T, dir string) string {
+	t.Helper()
+	var lines []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		line := fmt.Sprintf("%s %v %d %d", rel, fi.Mode(), fi.Size(), fi.ModTime().UnixNano())
+		if fi.Mode().IsRegular() {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			line += fmt.Sprintf(" %x", sha256.Sum256(b))
+		}
+		lines = append(lines, line)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(lines)
+	return strings.Join(lines, "\n")
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// master makes a project folder as it might be on the Desktop: history, an
+// uncommitted change, a new file, ignored private notes, build output.
+func master(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "Gadget")
+	write(t, dir, "main.go", "package main\n")
+	write(t, dir, ".gitignore", "PLAN.md\nnotes/\nbuild/\n.DS_Store\n")
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "First")
+	write(t, dir, "main.go", "package main\n\nfunc main() {}\n")
+	git(t, dir, "commit", "-q", "-am", "Second")
+	git(t, dir, "tag", "v1")
+	git(t, dir, "branch", "idea")
+	git(t, dir, "remote", "add", "origin", "https://github.com/someone/gadget.git")
+	write(t, dir, "main.go", "package main\n\nfunc main() { println(1) }\n") // not committed
+	write(t, dir, "new.txt", "new\n")                                          // not added
+	write(t, dir, "PLAN.md", "private plan\n")
+	write(t, dir, "notes/a.md", "note\n")
+	write(t, dir, "build/out.bin", "junk\n")
+	write(t, dir, ".DS_Store", "x")
+	return dir
+}
+
+func TestImportFolder(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	src := master(t)
+	before := fingerprint(t, src)
+
+	res, err := c.Import(src, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := fingerprint(t, src); after != before {
+		t.Fatalf("the source changed:\n%s\n---\n%s", before, after)
+	}
+	if res.Name != "Gadget" || res.Commits != 2 || res.Uncommitted != 2 || res.GitHub != "https://github.com/someone/gadget" {
+		t.Fatalf("result: %+v", res)
+	}
+	srv := filepath.Join(e.v.Root, "Gadget")
+	// History came across: the two commits, then the uncommitted work, then the private files.
+	log := git(t, srv, "log", "--format=%s")
+	if log != "Private files into history\nWork not yet committed\nSecond\nFirst" {
+		t.Fatalf("log:\n%s", log)
+	}
+	if git(t, srv, "rev-parse", "v1") == "" || git(t, srv, "rev-parse", "--verify", "refs/heads/idea") == "" {
+		t.Fatal("tag or branch missing")
+	}
+	if read(t, srv, "PLAN.md") != "private plan\n" || read(t, srv, "notes/a.md") != "note\n" || read(t, srv, "new.txt") != "new\n" {
+		t.Fatal("files missing on the server")
+	}
+	if exists(filepath.Join(srv, "build")) || exists(filepath.Join(srv, ".DS_Store")) {
+		t.Fatal("build output was imported")
+	}
+	rules := read(t, srv, ".projectvault.toml")
+	for _, want := range []string{`"/PLAN.md"`, `"/notes/"`, `github = "https://github.com/someone/gadget"`, `branch = "main"`} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("rules lack %s:\n%s", want, rules)
+		}
+	}
+	if out := git(t, srv, "for-each-ref", "refs/projectvault/"); out != "" {
+		t.Fatalf("import refs left: %s", out)
+	}
+	// The project is usable: it can be checked out.
+	checkout(t, c, "Gadget")
+
+	// A second import under the same name is refused.
+	if _, err := c.Import(src, ImportOptions{}); ExitCode(err) != ExitRefused {
+		t.Fatalf("second import: %v", err)
+	}
+}
+
+func TestImportDryRunAndUnsure(t *testing.T) {
+	e := newEnv(t)
+	c, out := e.computer(t, "mac")
+	src := master(t)
+	big := make([]byte, MaxPrivate+1)
+	if err := os.WriteFile(filepath.Join(src, "PLAN.md"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A nested repository nobody ignored.
+	write(t, filepath.Join(src, "tool"), "x.sh", "echo\n")
+	git(t, filepath.Join(src, "tool"), "init", "-q")
+	before := fingerprint(t, src)
+
+	res, err := c.Import(src, ImportOptions{Dry: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Unsure) != 2 || !strings.Contains(out.String(), "need a choice") {
+		t.Fatalf("unsure: %+v\n%s", res.Unsure, out)
+	}
+	if exists(filepath.Join(e.v.Root, "Gadget")) {
+		t.Fatal("a dry run made the project")
+	}
+	// Without a choice it's refused, and nothing is made.
+	if _, err := c.Import(src, ImportOptions{}); ExitCode(err) != ExitRefused {
+		t.Fatalf("no choice: %v", err)
+	}
+	if exists(filepath.Join(e.v.Root, "Gadget")) {
+		t.Fatal("a refused import made the project")
+	}
+	// Asked: keep the tool, leave the big plan.
+	ask := func(q string) bool { return strings.Contains(q, "tool") }
+	res, err = c.Import(src, ImportOptions{Ask: ask})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := filepath.Join(e.v.Root, "Gadget")
+	if read(t, srv, "tool/x.sh") != "echo\n" || exists(filepath.Join(srv, "PLAN.md")) {
+		t.Fatal("choices not followed")
+	}
+	if mode := git(t, srv, "ls-files", "-s", "tool/x.sh"); !strings.HasPrefix(mode, "100") {
+		t.Fatalf("tool went in as %q", mode)
+	}
+	if fingerprint(t, src) != before {
+		t.Fatal("the source changed")
+	}
+}
+
+func TestImportSeparateGitDirAndZip(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+
+	// History kept in a git folder outside the working folder.
+	work := filepath.Join(t.TempDir(), "Thing")
+	write(t, work, "a.txt", "a\n")
+	gd := filepath.Join(t.TempDir(), "Thing-github.git")
+	git(t, work, "--git-dir="+gd, "--work-tree=.", "init", "-q", "-b", "main")
+	git(t, work, "--git-dir="+gd, "--work-tree=.", "add", "a.txt")
+	git(t, work, "--git-dir="+gd, "--work-tree=.", "commit", "-q", "-m", "Kept apart")
+	beforeWork, beforeGD := fingerprint(t, work), fingerprint(t, gd)
+	if _, err := c.Import(work, ImportOptions{GitDir: gd}); err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint(t, work) != beforeWork || fingerprint(t, gd) != beforeGD {
+		t.Fatal("the source changed")
+	}
+	srv := filepath.Join(e.v.Root, "Thing")
+	if log := git(t, srv, "log", "--format=%s"); log != "Private files into history\nKept apart" {
+		t.Fatalf("log:\n%s", log)
+	}
+
+	// A zip with one top folder and no history.
+	zp := filepath.Join(t.TempDir(), "Old Tool.zip")
+	f, err := os.Create(zp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, text := range map[string]string{"OldTool/readme.txt": "hi\n", "OldTool/src/x.c": "int x;\n", "__MACOSX/._x": "junk"} {
+		w, _ := zw.Create(name)
+		w.Write([]byte(text))
+	}
+	zw.Close()
+	f.Close()
+	res, err := c.Import(zp, ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Name != "Old-Tool" || res.History != "none" {
+		t.Fatalf("result: %+v", res)
+	}
+	srv = filepath.Join(e.v.Root, "Old-Tool")
+	if read(t, srv, "src/x.c") != "int x;\n" || exists(filepath.Join(srv, "__MACOSX")) {
+		t.Fatal("zip contents wrong")
+	}
+	if log := git(t, srv, "log", "--format=%s"); log != "Private files into history\nImported" {
+		t.Fatalf("log:\n%s", log)
+	}
+
+	// A zip entry that escapes is refused.
+	bad := filepath.Join(t.TempDir(), "bad.zip")
+	f, _ = os.Create(bad)
+	zw = zip.NewWriter(f)
+	w, _ := zw.Create("../evil.txt")
+	w.Write([]byte("x"))
+	zw.Close()
+	f.Close()
+	if _, err := c.Import(bad, ImportOptions{}); err == nil || !strings.Contains(err.Error(), "outside") {
+		t.Fatalf("bad zip: %v", err)
+	}
+}
+
+func TestImportEach(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "One"), "a.txt", "1\n")
+	write(t, filepath.Join(dir, "Two"), "b.txt", "2\n")
+	write(t, dir, "skip.txt", "not a project\n")
+	res, err := c.ImportEach(dir, ImportOptions{})
+	if err != nil || len(res) != 2 {
+		t.Fatalf("each: %v %d", err, len(res))
+	}
+	for _, n := range []string{"One", "Two"} {
+		if !exists(filepath.Join(e.v.Root, n, ".projectvault.toml")) {
+			t.Fatalf("%s not imported", n)
+		}
+	}
+}

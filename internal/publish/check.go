@@ -16,11 +16,11 @@ import (
 // Finding is something in the public set that looks private. The matching text
 // itself is never kept or shown.
 type Finding struct {
-	Path   string `json:"path"`             // file, or "(message)"
+	Path   string `json:"path"` // file, or "(message)"
 	Line   int    `json:"line,omitempty"`
 	Kind   string `json:"kind"`
-	Commit string `json:"commit"`           // public commit that brings it
-	Key    string `json:"key"`              // what "allow" stores: "<blob or commit>:<kind>"
+	Commit string `json:"commit"` // public commit that brings it
+	Key    string `json:"key"`    // what "allow" stores: "<blob or commit>:<kind>"
 }
 
 type contentRule struct {

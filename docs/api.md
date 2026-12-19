@@ -70,6 +70,12 @@ is the server's `main` after that. Several checkouts of one project may be open.
      Next: `projectvault sync` (fetch `main`, merge locally, resolve), then return again
      — the new push is a fast-forward of the ref.
 
+## Import
+
+1. `POST /api/projects` `{"name":"x"}` makes an empty project (an existing empty one may be used).
+2. Push every ref under `refs/projectvault/import/`: `refs/heads/*:refs/projectvault/import/heads/*`, `refs/tags/*:refs/projectvault/import/tags/*`.
+3. `POST /api/projects/{name}/import` `{"branch":"main"}` → `200 Project`: the refs become the project's branches and tags, `branch` is checked out in the server's folder. `409 not_empty` if the project has history already.
+
 ## git
 
 `/git/{name}` (also `/git/{name}.git`) is git's smart HTTP protocol. Clone, fetch,

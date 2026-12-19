@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -284,4 +285,22 @@ func TestEmptyProjectReturn(t *testing.T) {
 	if read(t, filepath.Join(v.Root, "empty"), "first.txt") != "hi\n" {
 		t.Fatal("not on server")
 	}
+}
+
+func TestFinishImportRefusesNonEmpty(t *testing.T) {
+	v, srv := setup(t)
+	r := clone(t, v, "demo")
+	must(t, r, "push", "-q", "origin", "HEAD:"+ImportRef+"heads/main")
+	if err := v.FinishImport("demo", "main"); !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("got %v", err)
+	}
+	// An empty project with unsaved files is refused too.
+	if err := v.Create("fresh"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(v.Root, "fresh"), "x.txt", "x\n")
+	if err := v.FinishImport("fresh", "main"); !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("got %v", err)
+	}
+	_ = srv
 }
