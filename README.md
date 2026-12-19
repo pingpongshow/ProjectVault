@@ -97,3 +97,7 @@ go build ./cmd/projectvault     # server, commands and tray in one program
 ```
 
 Needs git 2.38 or newer on the server.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

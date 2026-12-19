@@ -12,6 +12,8 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
     done
 
 FROM debian:bookworm-slim
+LABEL org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.source="https://github.com/pingpongshow/ProjectVault"
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/projectvault /usr/local/bin/projectvault
