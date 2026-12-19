@@ -2,6 +2,7 @@ package client
 
 import (
 	"archive/zip"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
@@ -287,5 +288,39 @@ func TestImportNeverAndLocks(t *testing.T) {
 	}
 	if read(t, srv, "TESTED.md") != "what was tried\n" || res.GitHub != "https://github.com/someone/other" {
 		t.Fatal("TESTED.md missing")
+	}
+}
+
+// A push over 1 MB is sent chunked; the server must take it.
+func TestImportLargePush(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	src := filepath.Join(t.TempDir(), "Big")
+	big := make([]byte, 3<<20)
+	rand.Read(big)
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "blob.bin"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Import(src, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(e.v.Root, "Big", "blob.bin")); err != nil || fi.Size() != 3<<20 {
+		t.Fatalf("blob: %v", err)
+	}
+}
+
+func TestImportRulesNotRepeated(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	src := master(t)
+	res, err := c.Import(src, ImportOptions{Dry: true, Never: []string{"/PLAN.md", "/notes/", "/PLAN.md"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(res.Rules, " ") != "/PLAN.md /notes/" {
+		t.Fatalf("rules: %q", res.Rules)
 	}
 }

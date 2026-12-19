@@ -16,6 +16,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/pingpongshow/projectvault/internal/publish"
 )
 
 // ImportOptions are the choices for one import.
@@ -300,13 +302,20 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 	}
 	res.Unsure = nonNilItems(keep)
 	sort.Slice(res.Private, func(i, j int) bool { return res.Private[i].Path < res.Private[j].Path })
-	res.Rules = append(res.Rules, o.Never...)
-	for _, it := range res.Private {
-		r := "/" + it.Path
-		if it.Dir {
-			r += "/"
+	for _, n := range o.Never {
+		if !slices.Contains(res.Rules, n) {
+			res.Rules = append(res.Rules, n)
 		}
-		res.Rules = append(res.Rules, r)
+	}
+	covered := publish.NewMatcher(res.Rules)
+	for _, it := range res.Private {
+		r, q := "/"+it.Path, it.Path
+		if it.Dir {
+			r, q = r+"/", q+"/" // a trailing slash marks it a folder for the matcher
+		}
+		if !covered.Private(q) {
+			res.Rules = append(res.Rules, r)
+		}
 	}
 
 	if o.Dry {

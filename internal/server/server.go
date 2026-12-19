@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -268,8 +269,33 @@ func (s *Server) git(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(rest, name+".git/") {
 		r2.URL.Path = "/" + name + strings.TrimPrefix(rest, name+".git")
 	}
+	// git sends a push over 1 MB as a chunked body, which CGI can't pass on.
+	// Spool it to a file first, so the backend gets a length.
+	if len(r2.TransferEncoding) > 0 {
+		f, err := os.CreateTemp("", "projectvault-push-")
+		if err != nil {
+			http.Error(w, "can't take the push", http.StatusInternalServerError)
+			return
+		}
+		defer os.Remove(f.Name())
+		defer f.Close()
+		n, err := io.Copy(f, http.MaxBytesReader(w, r2.Body, MaxPush))
+		if err != nil {
+			http.Error(w, "push too large or cut short", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			http.Error(w, "can't take the push", http.StatusInternalServerError)
+			return
+		}
+		r2.Body, r2.ContentLength, r2.TransferEncoding = f, n, nil
+		r2.Header.Del("Transfer-Encoding")
+	}
 	h.ServeHTTP(w, r2)
 }
+
+// MaxPush is the largest push the server takes (sent chunked by git).
+var MaxPush int64 = 4 << 30
 
 // ---- device sign-in
 
