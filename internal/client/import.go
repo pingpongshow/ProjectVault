@@ -22,13 +22,15 @@ import (
 
 // ImportOptions are the choices for one import.
 type ImportOptions struct {
-	Name   string                     // project name; default: the folder's or zip's name
-	GitDir string                     // a separate git folder with the project's history (--git-dir)
-	Unsure string                     // "private" or "leave": what to do with files that need a choice
-	Never  []string                   // more never-public rules (gitignore patterns); untracked matches become private files
-	GitHub string                     // the public repository, when the history has no GitHub origin
-	Dry    bool                       // report only
-	Ask    func(question string) bool // asks a person; nil when nobody can answer
+	Name   string   // project name; default: the folder's or zip's name
+	GitDir string   // a separate git folder with the project's history (--git-dir)
+	Unsure string   // "private" or "leave": what to do with files that need a choice
+	Never  []string // more never-public rules (gitignore patterns); untracked matches become private files
+	GitHub string   // the public repository, when the history has no GitHub origin
+	// GitHubSet says --github was given, even as "": then origin is not used.
+	GitHubSet bool
+	Dry       bool                       // report only
+	Ask       func(question string) bool // asks a person; nil when nobody can answer
 }
 
 // ImportItem is one file or folder that git didn't track.
@@ -197,6 +199,20 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 	if err := settle(g); err != nil {
 		return res, err
 	}
+	// A shallow clone has only part of its history, and the server takes
+	// whole histories only. The rest is fetched from origin into the copy.
+	if sh, _ := g.line("rev-parse", "--is-shallow-repository"); sh == "true" {
+		if o.Dry {
+			res.Notes = append(res.Notes, "A shallow clone (only part of its history): the import fetches the rest from its origin first.")
+		} else {
+			c.say("It's a shallow clone; fetching the rest of its history from its origin …")
+			if _, err := g.run("fetch", "-q", "--unshallow", "--tags", "origin"); err != nil {
+				return res, refused(res, "%s is a shallow clone (only part of its history) and the rest couldn't be fetched from its origin: %v\n"+
+					"Run git fetch --unshallow in a copy of it, or import a copy without its .git folder to bring in the files only. Nothing was sent to the server.", tilde(src), err)
+			}
+			res.Notes = append(res.Notes, "A shallow clone: the rest of its history was fetched from its origin (into the copy only).")
+		}
+	}
 	head, _ := g.head()
 	res.Branch = "main"
 	if b, err := g.line("symbolic-ref", "--short", "HEAD"); err == nil && b != "" {
@@ -207,12 +223,16 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 		if out, err := g.line("for-each-ref", "--format=%(refname:short)", "refs/heads/"); err == nil {
 			res.Branches = strings.Fields(out)
 		}
-		if u, err := g.line("remote", "get-url", "origin"); err == nil {
-			res.GitHub = githubURL(u)
+		if u, err := g.line("remote", "get-url", "origin"); err == nil && !o.GitHubSet {
+			if res.GitHub = githubURL(u); res.GitHub != "" {
+				res.Notes = append(res.Notes, "GitHub address taken from its origin: "+res.GitHub+". If that isn't your repository, import with --github '' (none) or --github <yours>.")
+			}
 		}
 	}
 
-	if o.GitHub != "" {
+	if o.GitHubSet && o.GitHub == "" {
+		res.GitHub = ""
+	} else if o.GitHub != "" {
 		if res.GitHub = githubURL(o.GitHub); res.GitHub == "" {
 			return res, fmt.Errorf("%s isn't a GitHub repository address", o.GitHub)
 		}
@@ -372,8 +392,11 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 		return res, err
 	}
 	var p Project
+	created := false
 	err = c.do(server, tok, "POST", "/api/projects", map[string]string{"name": name}, nil)
-	if err != nil {
+	if err == nil {
+		created = true
+	} else {
 		var ae *apiError
 		if !errors.As(err, &ae) || ae.Code != "exists" {
 			return res, err
@@ -385,14 +408,24 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 			return res, refused(res, "%s already exists on the server with history; choose another name with --name", name)
 		}
 	}
+	// If the import fails from here on, the empty project it made goes
+	// again, so a second try can use the name.
+	undo := func(err error) error {
+		if created {
+			if derr := c.do(server, tok, "DELETE", "/api/projects/"+url.PathEscape(name)+"?empty=1", nil, nil); derr == nil {
+				return fmt.Errorf("%w\n(The empty project %s made for this import was removed again; nothing else changed.)", err, name)
+			}
+		}
+		return err
+	}
 	tg := gitRun{dir: work, token: tok}
 	c.say("Sending %s to the server …", name)
 	if _, err := tg.run("push", "-q", server+"/git/"+url.PathEscape(name),
 		"refs/heads/*:refs/projectvault/import/heads/*", "refs/tags/*:refs/projectvault/import/tags/*"); err != nil {
-		return res, err
+		return res, undo(err)
 	}
 	if err := c.do(server, tok, "POST", "/api/projects/"+url.PathEscape(name)+"/import", map[string]string{"branch": res.Branch}, &p); err != nil {
-		return res, err
+		return res, undo(err)
 	}
 	res.Imported = true
 	c.printImport(res)
@@ -484,6 +517,22 @@ func (c *Client) importCommits(g gitRun, res *ImportResult) error {
 	}
 	sort.Strings(kept)
 	res.Histories = nonNil(kept)
+	// Their own .gitattributes (text=auto, eol=lf) would now apply to their
+	// files and rewrite line endings; they go in byte for byte instead.
+	if len(nested) > 0 {
+		var b strings.Builder
+		for _, n := range nested {
+			fmt.Fprintf(&b, "/%s/** -text -ident -working-tree-encoding\n", n)
+		}
+		f, err := os.OpenFile(filepath.Join(g.dir, ".git", "info", "attributes"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = f.WriteString(b.String())
+			f.Close()
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if res.Uncommitted > 0 {
 		if err := ident(); err != nil {
 			return err

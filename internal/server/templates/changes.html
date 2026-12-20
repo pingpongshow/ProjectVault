@@ -1,6 +1,6 @@
 {{define "body"}}
 {{with .Data}}
-<p>Edits made on the server (through the share) that aren't in the history yet. They are also saved by themselves before each checkout, return and publish.</p>
+<p>Edits made on the server (through the share) that aren't in the history yet. Nothing saves them by itself: checkouts and publishing use the history, and a return that changes the same files waits until they are saved.</p>
 {{if .Others}}<p class="warn">Checked out on {{range $i, $c := .Others}}{{if $i}}, {{end}}{{$c.Device}}{{end}}: they'll be told the server changed.</p>{{end}}
 {{if not .Changed}}<p class="muted">Nothing changed.</p>{{else}}
 <ul class="paths">{{range .Changed}}<li><code>{{.}}</code></li>{{end}}</ul>

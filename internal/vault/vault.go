@@ -120,12 +120,47 @@ func (v *Vault) Create(name string) error {
 	return Prepare(r)
 }
 
+// ErrNotEmptyProject refuses to remove a project that holds anything.
+var ErrNotEmptyProject = errors.New("only a project with nothing in it (no commits, files or checkouts) can be removed this way")
+
+// RemoveEmpty removes a project that has nothing in it: no commits on any
+// branch, no files in its folder and no checkouts. A failed import uses it to
+// take back the empty project it made. Anything else is refused.
+func (v *Vault) RemoveEmpty(name string) error {
+	r, err := v.Repo(name)
+	if err != nil {
+		return err
+	}
+	defer v.Lock(name)()
+	if h, _ := r.Head(); h != "" {
+		return ErrNotEmptyProject
+	}
+	if refs, _ := r.Line("for-each-ref", "--format=%(refname)", "refs/heads/", "refs/tags/", "refs/projectvault/checkouts/"); refs != "" {
+		return ErrNotEmptyProject
+	}
+	ents, err := os.ReadDir(r.Dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if e.Name() != ".git" {
+			return ErrNotEmptyProject
+		}
+	}
+	if len(v.Checkouts(name)) > 0 {
+		return ErrNotEmptyProject
+	}
+	return os.RemoveAll(r.Dir)
+}
+
 // Prepare sets the repository settings the app relies on.
 func Prepare(r gitx.Repo) error {
 	for _, kv := range [][2]string{
 		{"core.fileMode", "false"},              // SMB loses exec bits; the index keeps them
 		{"receive.denyCurrentBranch", "refuse"}, // main moves only through a return
 		{"uploadpack.allowAnySHA1InWant", "true"},
+		{"uploadpack.allowFilter", "true"}, // lean checkouts leave large files on the server
+		{"core.autocrlf", "false"},         // files are kept byte for byte
 	} {
 		if err := r.SetConfig(kv[0], kv[1]); err != nil {
 			return err
@@ -141,7 +176,56 @@ func Prepare(r gitx.Repo) error {
 	if err := os.MkdirAll(hooks, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(hooks, "pre-receive"), []byte(preReceive), 0o755)
+	if err := os.WriteFile(filepath.Join(hooks, "pre-receive"), []byte(preReceive), 0o755); err != nil {
+		return err
+	}
+	return byteExact(r)
+}
+
+// serverAttributes keep the server's folder byte for byte: a project's own
+// .gitattributes (text=auto, eol=...) must not rewrite line endings there,
+// which made files look edited and gave commits nobody made. It goes in the
+// repository's info/attributes, which wins over the project's files.
+const serverAttributes = "# Written by ProjectVault: the server's copy is kept byte for byte.\n* -text -ident -working-tree-encoding\n"
+
+// byteExact writes serverAttributes. The first time, files whose only
+// difference from the history is line endings (written that way by git's
+// conversion) are put back as the history has them.
+func byteExact(r gitx.Repo) error {
+	info, err := r.Line("rev-parse", "--git-path", "info")
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(info) {
+		info = filepath.Join(r.Dir, info)
+	}
+	f := filepath.Join(info, "attributes")
+	if old, err := os.ReadFile(f); err == nil && string(old) == serverAttributes {
+		return nil
+	}
+	if err := os.MkdirAll(info, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(f, []byte(serverAttributes), 0o644); err != nil {
+		return err
+	}
+	if h, _ := r.Head(); h == "" {
+		return nil
+	}
+	_, _ = r.Run(nil, "update-index", "-q", "--refresh")
+	out, err := r.Run(nil, "diff", "--name-only", "-z", "HEAD")
+	if err != nil {
+		return nil // nothing to put back
+	}
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p == "" {
+			continue
+		}
+		if _, err := r.Run(nil, "diff", "--quiet", "--ignore-cr-at-eol", "HEAD", "--", p); err == nil {
+			_, _ = r.Run(nil, "checkout", "HEAD", "--", p)
+		}
+	}
+	return nil
 }
 
 // preReceive guards pushes: work can only be added under refs/projectvault/,
@@ -213,9 +297,6 @@ func (v *Vault) Checkout(name, deviceID, device, folder string) (*store.Checkout
 		return nil, nil, err
 	}
 	defer v.Lock(name)()
-	if _, err := v.saveEdits(r, "Edits on the server"); err != nil {
-		return nil, nil, err
-	}
 	head, err := r.Head()
 	if err != nil {
 		return nil, nil, err
@@ -282,16 +363,7 @@ func (v *Vault) Return(id string) (*ReturnResult, error) {
 	if incoming == "" {
 		return nil, ErrNothing
 	}
-	var res *ReturnResult
-	for attempt := 0; ; attempt++ {
-		res, err = v.integrate(r, incoming, co.Device)
-		if err == nil || attempt == 2 {
-			break
-		}
-		// An edit through the share can land between saving and updating the
-		// files; then git refuses to overwrite it, and we save and try again.
-		time.Sleep(200 * time.Millisecond)
-	}
+	res, err := v.integrate(r, incoming, co.Device)
 	if err != nil {
 		return nil, err
 	}
@@ -318,12 +390,26 @@ func (v *Vault) Return(id string) (*ReturnResult, error) {
 }
 
 func (v *Vault) integrate(r gitx.Repo, incoming, device string) (*ReturnResult, error) {
-	if _, err := v.saveEdits(r, "Edits on the server"); err != nil {
-		return nil, err
-	}
 	head, err := r.Head()
 	if err != nil {
 		return nil, err
+	}
+	// Unsaved edits on the server stay as they are, except those in files
+	// this return changes: they are saved first (only those files), so the
+	// merge takes them in instead of losing them.
+	if files := v.editsInTheWay(r, head, incoming); len(files) > 0 && head != "" {
+		c := v.committer(r)
+		args := append([]string{"add", "-A", "--"}, files...)
+		if _, err := c.Run(nil, args...); err != nil {
+			return nil, err
+		}
+		msg := "Edits on the server, saved to take in a return from " + device
+		if _, err := c.Run(nil, append([]string{"commit", "-q", "--no-verify", "-m", msg, "--"}, files...)...); err != nil {
+			return nil, err
+		}
+		if head, err = r.Head(); err != nil {
+			return nil, err
+		}
 	}
 	target := incoming
 	merged := false
@@ -365,9 +451,60 @@ func (v *Vault) integrate(r gitx.Repo, incoming, device string) (*ReturnResult, 
 		}
 	}
 	if _, err := r.Run(nil, "merge", "-q", "--ff-only", target); err != nil {
+		if files := v.editsInTheWay(r, head, target); len(files) > 0 {
+			return nil, &ServerEditsError{Files: files}
+		}
 		return nil, err
 	}
 	return &ReturnResult{State: store.Returned, Head: target, Merged: merged}, nil
+}
+
+// ServerEditsError refuses a return when an edit on the server landed in a
+// file it changes while it was being taken in. The work stays on the server.
+type ServerEditsError struct{ Files []string }
+
+func (e *ServerEditsError) Error() string {
+	return "the server has unsaved edits in files this return changes (" + strings.Join(e.Files, ", ") +
+		"). Save them as a version on the project's Changes page, then run projectvault return again; your work is safe on the server"
+}
+
+// editsInTheWay lists the server's unsaved edits (untracked files included)
+// that moving from head to target would touch.
+func (v *Vault) editsInTheWay(r gitx.Repo, head, target string) []string {
+	changed, _ := r.Changed()
+	if len(changed) == 0 {
+		return nil
+	}
+	var touched map[string]bool
+	if head == "" {
+		out, _ := r.Run(nil, "ls-tree", "-r", "-z", "--name-only", target)
+		touched = splitSet(out)
+	} else {
+		out, _ := r.Run(nil, "diff", "--name-only", "-z", "--no-renames", head, target)
+		touched = splitSet(out)
+	}
+	var in []string
+	for _, c := range changed {
+		c = strings.TrimSuffix(c, "/")
+		for t := range touched {
+			if t == c || strings.HasPrefix(t, c+"/") {
+				in = append(in, c)
+				break
+			}
+		}
+	}
+	sort.Strings(in)
+	return in
+}
+
+func splitSet(b []byte) map[string]bool {
+	m := map[string]bool{}
+	for _, p := range strings.Split(string(b), "\x00") {
+		if p != "" {
+			m[p] = true
+		}
+	}
+	return m
 }
 
 // KeepAsBranch puts what a checkout handed back on a branch of its own.
@@ -582,12 +719,6 @@ func (v *Vault) CommitFile(name, path string, text []byte, message string) error
 	}
 	_, err = c.Run(nil, "commit", "-q", "--no-verify", "-m", message, "--", path)
 	return err
-}
-
-// SaveEdits commits the server's uncommitted edits as "Edits on the server".
-// The caller holds the project's lock.
-func (v *Vault) SaveEdits(r gitx.Repo) (string, error) {
-	return v.saveEdits(r, "Edits on the server")
 }
 
 // ImportRef is where an import pushes a ref before FinishImport takes it in:

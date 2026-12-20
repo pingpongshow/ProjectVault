@@ -884,3 +884,29 @@ func TestAddNever(t *testing.T) {
 		}
 	}
 }
+
+// return, status and sync can name the checkout instead of running in it.
+func TestByName(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "demo")
+	c, _ := e.computer(t, "mac")
+	res, err := c.Checkout("demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, res.Dir, "a.txt", "named\n")
+	elsewhere := c.In(t.TempDir())
+	if _, err := elsewhere.ByName("nope"); err == nil || !strings.Contains(err.Error(), "isn't checked out") {
+		t.Fatal(err)
+	}
+	cc, err := elsewhere.ByName("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cc.ReturnWith("by name", ReturnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(e.v.Root, "demo"), "a.txt") != "named\n" || exists(res.Dir) {
+		t.Fatal("not returned by name")
+	}
+}

@@ -167,8 +167,12 @@ func TestReturnMergesServerEdits(t *testing.T) {
 		t.Fatal("server note lost")
 	}
 	r, _ := v.Repo("demo")
-	if ch, _ := r.Changed(); len(ch) != 0 {
-		t.Fatal("server tree not clean", ch)
+	// Only the edit the return needed was saved; the other stays unsaved.
+	if ch, _ := r.Changed(); len(ch) != 1 || ch[0] != "notes.md" {
+		t.Fatal("server tree", ch)
+	}
+	if got := must(t, r, "log", "-1", "--format=%s", "HEAD^1"); !strings.HasPrefix(got, "Edits on the server, saved to take in a return") {
+		t.Fatal("saved edit:", got)
 	}
 	parents := must(t, r, "log", "-1", "--format=%P")
 	if len(parents) != 81 {
@@ -328,5 +332,58 @@ func TestEndKeepsUnreturnedWork(t *testing.T) {
 	}
 	if _, err := v.End(co2.ID); err != nil {
 		t.Fatal("ending twice:", err)
+	}
+}
+
+// The server's copy keeps files byte for byte, whatever .gitattributes says,
+// and nothing is committed until a version is saved.
+func TestServerCopyByteExact(t *testing.T) {
+	v, srv := setup(t)
+	write(t, srv, ".gitattributes", "* text=auto eol=lf\n")
+	write(t, srv, "win.txt", "one\r\ntwo\r\n")
+	if _, err := v.SaveVersion("demo", "crlf file"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := v.Repo("demo")
+	if got := must(t, r, "cat-file", "blob", "HEAD:win.txt"); got != "one\r\ntwo\r" {
+		t.Fatalf("blob = %q", got)
+	}
+	if ch, _ := r.Changed(); len(ch) != 0 {
+		t.Fatal("phantom edits:", ch)
+	}
+	co, _, err := v.Checkout("demo", "d1", "MacBook", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, srv, "share.txt", "unsaved\n")
+	if _, _, err := v.Checkout("demo", "d2", "mini", ""); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := r.Head(); h != co.Base {
+		t.Fatal("a checkout committed the server's edits")
+	}
+}
+
+func TestRemoveEmpty(t *testing.T) {
+	v := newVault(t)
+	if err := v.Create("blank"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.RemoveEmpty("blank"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Repo("blank"); err == nil {
+		t.Fatal("still there")
+	}
+	v2, srv2 := setup(t)
+	if err := v2.RemoveEmpty("demo"); err != ErrNotEmptyProject {
+		t.Fatal("removed a project with history:", err)
+	}
+	if err := v2.Create("files"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(filepath.Dir(srv2), "files"), "x.txt", "kept\n")
+	if err := v2.RemoveEmpty("files"); err != ErrNotEmptyProject {
+		t.Fatal("removed a project with files:", err)
 	}
 }

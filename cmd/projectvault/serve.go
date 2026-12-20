@@ -84,11 +84,8 @@ func serve(args []string) int {
 			return nil, err
 		}
 		defer v.Lock(project)()
-		// Server edits go into the history first, so what is published is
-		// what is on the server.
-		if _, err := v.SaveEdits(r); err != nil {
-			return nil, err
-		}
+		// What is published is the history; unsaved edits on the server are
+		// not in it until they are saved as a version.
 		return publish.Publish(r, project, opts(dry))
 	}
 

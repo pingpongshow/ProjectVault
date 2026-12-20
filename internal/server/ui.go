@@ -846,7 +846,7 @@ func (s *Server) publicData(repo gitx.Repo, check bool) *publicData {
 		} else if res != nil && res.Note == "" {
 			d.Message = fmt.Sprintf("Ready: %d new public commit(s), nothing private found.", res.NewCommits)
 			if ch, _ := repo.Changed(); len(ch) > 0 {
-				d.Message += fmt.Sprintf(" Publish also saves and checks the %d unsaved edit(s) on the server.", len(ch))
+				d.Message += fmt.Sprintf(" The %d unsaved edit(s) on the server aren't included: save them under Changes first to publish them.", len(ch))
 			}
 		} else if res != nil {
 			d.Message = res.Note

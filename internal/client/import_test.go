@@ -383,3 +383,76 @@ func TestImportFolderHoldingRepos(t *testing.T) {
 		t.Fatal(rules)
 	}
 }
+
+// A shallow clone gets the rest of its history from origin; --github ”
+// keeps origin's address out; a nested repository's files go in byte for
+// byte even when its .gitattributes would rewrite line endings.
+func TestImportShallowGitHubAndNestedCRLF(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	origin := filepath.Join(t.TempDir(), "origin")
+	write(t, origin, "a.txt", "1\n")
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "add", "-A")
+	git(t, origin, "commit", "-q", "-m", "one")
+	for _, n := range []string{"2", "3"} {
+		write(t, origin, "a.txt", n+"\n")
+		git(t, origin, "commit", "-q", "-am", n)
+	}
+	src := filepath.Join(t.TempDir(), "Shallow")
+	git(t, filepath.Dir(src), "clone", "-q", "--depth", "1", "file://"+origin, src)
+	git(t, src, "remote", "set-url", "--push", "origin", "https://github.com/stranger/thing.git")
+	nested := filepath.Join(src, "vendor", "w")
+	write(t, nested, ".gitattributes", "* text=auto eol=lf\n")
+	write(t, nested, "win.txt", "a\r\nb\r\n")
+	git(t, nested, "init", "-q", "-b", "main")
+	git(t, nested, "-c", "core.autocrlf=false", "add", "-A")
+	git(t, nested, "commit", "-q", "-m", "w")
+	before := fingerprint(t, src)
+
+	res, err := c.Import(src, ImportOptions{Unsure: "private", GitHubSet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint(t, src) != before {
+		t.Fatal("the source changed")
+	}
+	srv := filepath.Join(e.v.Root, "Shallow")
+	if n := git(t, srv, "rev-list", "--count", "HEAD"); n < "4" { // one, 2, 3 + import commits
+		t.Fatal("history count", n)
+	}
+	if root := git(t, srv, "rev-list", "--max-parents=0", "HEAD"); git(t, srv, "log", "-1", "--format=%s", root) != "one" {
+		t.Fatal("first commit missing")
+	}
+	if res.GitHub != "" || strings.Contains(read(t, srv, ".projectvault.toml"), "github.com") {
+		t.Fatal("github taken from origin despite --github ''")
+	}
+	blob := git(t, srv, "cat-file", "-p", "HEAD:vendor/w/win.txt")
+	if blob != "a\r\nb" {
+		t.Fatalf("not byte for byte: %q", blob)
+	}
+}
+
+func TestImportShallowWithoutOriginRefused(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	origin := filepath.Join(t.TempDir(), "origin")
+	write(t, origin, "a.txt", "1\n")
+	git(t, origin, "init", "-q", "-b", "main")
+	git(t, origin, "add", "-A")
+	git(t, origin, "commit", "-q", "-m", "one")
+	write(t, origin, "a.txt", "2\n")
+	git(t, origin, "commit", "-q", "-am", "two")
+	src := filepath.Join(t.TempDir(), "Gone")
+	git(t, filepath.Dir(src), "clone", "-q", "--depth", "1", "file://"+origin, src)
+	if err := os.RemoveAll(origin); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.Import(src, ImportOptions{})
+	if err == nil || !strings.Contains(err.Error(), "shallow clone") {
+		t.Fatal(err)
+	}
+	if _, err := e.v.Repo("Gone"); err == nil {
+		t.Fatal("an empty project was left behind")
+	}
+}

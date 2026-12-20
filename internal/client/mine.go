@@ -187,3 +187,31 @@ func (c *Client) End(name string) ([]Ended, error) {
 	}
 	return out, nil
 }
+
+// ByName gives a client working in this computer's checkout of project, so
+// commands that work in a checkout can name it from anywhere.
+func (c *Client) ByName(project string) (*Client, error) {
+	o, err := c.Look()
+	if err != nil {
+		return nil, err
+	}
+	var found []Mine
+	for _, m := range o.Mine {
+		if strings.EqualFold(m.Project, project) {
+			found = append(found, m)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		return nil, fmt.Errorf("%s isn't checked out on this computer (projectvault checkouts lists what is); projectvault checkout %s to get it", project, project)
+	case len(found) > 1:
+		var dirs []string
+		for _, m := range found {
+			dirs = append(dirs, tilde(m.Folder))
+		}
+		return nil, fmt.Errorf("%s is checked out here more than once (%s): run the command inside the folder you mean", project, strings.Join(dirs, ", "))
+	case found[0].Missing:
+		return nil, fmt.Errorf("the folder of %s's checkout (%s) is gone; projectvault end %s closes the checkout (its handed-back work is kept)", project, tilde(found[0].Folder), project)
+	}
+	return c.In(found[0].Folder), nil
+}

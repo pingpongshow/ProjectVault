@@ -69,6 +69,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/projects/{name}/publish", s.device(s.apiPublish))
 	m.HandleFunc("POST /api/projects/{name}/lineup-again", s.device(s.apiLineUpAgain))
 	m.HandleFunc("POST /api/projects/{name}/import", s.device(s.apiImport))
+	m.HandleFunc("DELETE /api/projects/{name}", s.device(s.apiRemoveEmpty))
 	m.HandleFunc("GET /api/checkouts/{id}", s.device(s.apiCheckoutGet))
 	m.HandleFunc("POST /api/checkouts/{id}/return", s.device(s.apiReturn))
 	m.HandleFunc("POST /api/checkouts/{id}/end", s.device(s.apiEnd))
@@ -113,6 +114,10 @@ func failErr(w http.ResponseWriter, err error) {
 		fail(w, http.StatusConflict, "returned", err.Error())
 	case errors.Is(err, vault.ErrNothing):
 		fail(w, http.StatusBadRequest, "nothing_handed", err.Error())
+	case errors.As(err, new(*vault.ServerEditsError)):
+		fail(w, http.StatusConflict, "server_edits", err.Error())
+	case errors.Is(err, vault.ErrNotEmptyProject):
+		fail(w, http.StatusConflict, "not_empty", err.Error())
 	case errors.Is(err, vault.ErrBadName):
 		fail(w, http.StatusBadRequest, "bad_name", err.Error())
 	default:
@@ -455,6 +460,19 @@ func (s *Server) ApproveDevice(code string) error {
 type projectInfo struct {
 	*vault.Status
 	Checkouts []store.Checkout `json:"checkouts"`
+}
+
+// apiRemoveEmpty takes back a project with nothing in it (a failed import's).
+func (s *Server) apiRemoveEmpty(w http.ResponseWriter, r *http.Request, d *store.Device) {
+	if r.URL.Query().Get("empty") != "1" {
+		fail(w, http.StatusBadRequest, "bad_request", "only empty projects can be removed, with ?empty=1")
+		return
+	}
+	if err := s.V.RemoveEmpty(r.PathValue("name")); err != nil {
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"removed": r.PathValue("name")})
 }
 
 func (s *Server) apiWhoami(w http.ResponseWriter, r *http.Request, d *store.Device) {

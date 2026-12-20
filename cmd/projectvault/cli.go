@@ -19,12 +19,14 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
 
   projectvault login <server-url> [--name DEVICE]  sign this computer in
   projectvault list                                projects on the server
-  projectvault checkout <name> [dir]               copy a project here to work on
+  projectvault checkout <name> [dir] [--lean]      copy a project here to work on; --lean leaves files over 20 MB on the server
   projectvault checkouts                           what this computer has checked out
-  projectvault status                              where this checkout stands
-  projectvault sync                                take in the server's changes
-  projectvault return [-m msg] [--keep|--empty]    hand the work back: removes the folder; --keep leaves it as it is;
+  projectvault status [name]                       where this checkout stands
+  projectvault sync [name]                         take in the server's changes
+  projectvault return [name] [-m msg] [--keep|--empty]
+                                                   hand the work back: removes the folder; --keep leaves it as it is;
                                                    --empty deletes what's inside and keeps the empty folder
+                                                   (status, sync and return work in the checkout you're in, or the one named)
   projectvault end <name>                          end a checkout whose folder is gone (its work is kept on the server)
   projectvault publish [name] [--dry-run]          publish to GitHub
   projectvault publish [name] --line-up-again      start the public history over from the project as it is now (then a dry run)
@@ -38,8 +40,9 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
   projectvault serve                               run the server (in its container)
   projectvault admin pending | approve CODE        approve a sign-in, inside the server's container
 
-Every command takes --json. Exit codes: 0 ok, 1 error, 2 refused (conflict,
-check failed, unresolved).
+Every command takes --json. Exit codes: 0 ok; 1 error (something failed: the
+message says what); 2 refused (nothing was changed or lost, and the message says
+what to do first: fix a conflict, answer a question, allow a check finding).
 `
 
 var version = "dev"
@@ -114,7 +117,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return client.ExitError
 	}
-	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2, "import": 1, "end": 1}[cmd]
+	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 1, "sync": 1, "return": 1, "publish": 1, "open": 1, "config": 2, "import": 1, "end": 1}[cmd]
 	min := map[string]int{"login": 1, "checkout": 1, "import": 1, "end": 1}[cmd]
 	if len(pos) < min || len(pos) > max {
 		fmt.Fprintf(stderr, "projectvault %s: wrong number of arguments\n\n%s", cmd, usage)
@@ -148,12 +151,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		res, err = c.Checkouts()
 	case "checkout":
 		res, err = c.Checkout(arg(0), arg(1))
-	case "status":
-		res, err = c.Status()
-	case "sync":
-		res, err = c.Sync()
-	case "return":
-		res, err = c.ReturnWith(*msg, client.ReturnOptions{Keep: *keep, Empty: *empty})
+	case "status", "sync", "return":
+		cc := c
+		if arg(0) != "" {
+			if cc, err = c.ByName(arg(0)); err != nil {
+				break
+			}
+		}
+		switch cmd {
+		case "status":
+			res, err = cc.Status()
+		case "sync":
+			res, err = cc.Sync()
+		default:
+			res, err = cc.ReturnWith(*msg, client.ReturnOptions{Keep: *keep, Empty: *empty})
+		}
 	case "publish":
 		if *again {
 			res, err = c.LineUpAgain(arg(0))
@@ -169,6 +181,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(stdout, stderr, *jsonOut, errors.New("--unsure is private or leave"))
 		}
 		o := client.ImportOptions{Name: *name, GitDir: *gitDir, Unsure: *unsure, Dry: *dry, Never: never, GitHub: *github}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "github" {
+				o.GitHubSet = true
+			}
+		})
 		if !*jsonOut && isTerminal(os.Stdin) {
 			o.Ask = client.AskOnTerminal(os.Stdin, stdout)
 		}
@@ -237,7 +254,25 @@ func fail(stdout, stderr io.Writer, jsonOut bool, err error) int {
 		return code
 	}
 	fmt.Fprintln(stderr, err.Error())
+	if h := hint(err); h != "" {
+		fmt.Fprintln(stderr, h)
+	}
 	return code
+}
+
+// hint says what to do about errors that come from below, worded for people.
+func hint(err error) string {
+	m := err.Error()
+	switch {
+	case strings.Contains(m, "connection refused"), strings.Contains(m, "no route to host"),
+		strings.Contains(m, "i/o timeout"), strings.Contains(m, "no such host"), strings.Contains(m, "network is unreachable"):
+		return "Can't reach the ProjectVault server. Is it running, and is this computer on its network? projectvault config server shows the address used."
+	case strings.Contains(m, "Could not resolve host"), strings.Contains(m, "Failed to connect"):
+		return "git couldn't reach the ProjectVault server. Is it running? projectvault config server shows the address used."
+	case strings.Contains(m, "Authentication failed"), strings.Contains(m, "401"):
+		return "The server didn't take this computer's token: run projectvault login <server-url> again, then approve it under Settings on the web page."
+	}
+	return ""
 }
 
 func writeJSON(w io.Writer, v any) {
