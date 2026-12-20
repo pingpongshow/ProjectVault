@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -457,8 +458,13 @@ func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(ents) > 0 {
-			return nil, fmt.Errorf("%s exists and isn't empty; pick another folder: projectvault checkout %s <folder>", tilde(dir), name)
+		// An empty folder (Finder's .DS_Store aside) is filled in place, so a
+		// folder emptied by return --empty, or one a session works in, can
+		// take the project again.
+		for _, e := range ents {
+			if e.Name() != ".DS_Store" {
+				return nil, fmt.Errorf("%s exists and isn't empty; pick another folder: projectvault checkout %s <folder>", tilde(dir), name)
+			}
 		}
 		existed = true
 	}
@@ -481,6 +487,10 @@ func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
 	gitURL := server + "/git/" + url.PathEscape(name)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
+	}
+	if existed {
+		// git clone wants a truly empty folder.
+		_ = os.Remove(filepath.Join(dir, ".DS_Store"))
 	}
 	g := gitRun{dir: filepath.Dir(dir), token: tok}
 	if _, err := g.run("clone", "-q", "--origin", "origin", gitURL, dir); err != nil {
@@ -802,16 +812,46 @@ type ReturnResult struct {
 	Committed bool     `json:"committed"`
 	Conflicts []string `json:"conflicts"`
 	Removed   bool     `json:"removed"`        // local folder deleted
-	Kept      string   `json:"kept,omitempty"` // why the folder was kept
+	Emptied   bool     `json:"emptied"`        // its contents deleted, the folder kept (--empty)
+	Kept      string   `json:"kept,omitempty"` // why the folder (or its contents) was kept
 	Dir       string   `json:"dir"`
+}
+
+// ReturnOptions say what happens to the local folder after a return.
+type ReturnOptions struct {
+	Keep  bool // leave the folder as it is
+	Empty bool // delete everything inside it, but keep the folder itself
 }
 
 // Return hands this folder's work back to the server. Unless keep is set, a
 // successful return deletes the folder once it's sure the server has it all.
 func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
+	return c.ReturnWith(message, ReturnOptions{Keep: keep})
+}
+
+// ReturnWith is Return with the choice of keeping, emptying or removing the
+// folder. With Empty, the folder stays (a session working in it keeps a valid
+// folder) and only what's inside goes, once the server has it all.
+func (c *Client) ReturnWith(message string, o ReturnOptions) (*ReturnResult, error) {
+	if o.Keep && o.Empty {
+		return nil, errors.New("--keep and --empty don't go together: --keep leaves the files, --empty deletes them and keeps the folder")
+	}
+	keep := o.Keep
 	l, err := c.here()
 	if err != nil {
 		return nil, err
+	}
+	if o.Empty {
+		// Refuse up front, before anything is handed back, where the folder
+		// couldn't be emptied safely.
+		if why := c.notDeletable(l); why != "" {
+			return nil, refused(&ReturnResult{Project: l.Project, Checkout: l.Checkout, Dir: l.top, State: "open", Conflicts: []string{}, Kept: why},
+				"Not returned: %s can't be emptied: %s.", tilde(l.top), why)
+		}
+		if n := l.nestedRepos(true); len(n) > 0 {
+			return nil, refused(&ReturnResult{Project: l.Project, Checkout: l.Checkout, Dir: l.top, State: "open", Conflicts: []string{}, Kept: "nested git repositories"},
+				"Not returned: %s holds git repositories of its own (%s); the server would get only a pointer to them, not their files. Move them out, or add their files to this project, then return.", tilde(l.top), strings.Join(n, ", "))
+		}
 	}
 	info, err := c.info(l)
 	if err != nil {
@@ -917,6 +957,19 @@ func (c *Client) Return(message string, keep bool) (*ReturnResult, error) {
 		c.say("Kept %s: %s.", tilde(l.top), why)
 		return r, nil
 	}
+	if o.Empty {
+		if err := emptyFolder(l.top); err != nil {
+			r.Kept = err.Error()
+			c.say("Couldn't empty %s: %v", tilde(l.top), err)
+			return r, nil
+		}
+		r.Emptied = true
+		c.say("Emptied %s (the folder is kept). projectvault checkout %s there to start again.", tilde(l.top), l.Project)
+		if inside(c.Dir, l.top) && filepath.Clean(c.Dir) != filepath.Clean(l.top) {
+			c.say("Your shell was in a folder inside it: cd %s", tilde(l.top))
+		}
+		return r, nil
+	}
 	if err := os.RemoveAll(l.top); err != nil {
 		r.Kept = err.Error()
 		c.say("Couldn't remove %s: %v", tilde(l.top), err)
@@ -953,7 +1006,15 @@ func (c *Client) safeToRemove(l *local, head string) string {
 	if len(strings.TrimSpace(string(out))) > 0 {
 		return "it has files that weren't handed back"
 	}
-	// Last guard against deleting the wrong thing.
+	if n := l.nestedRepos(false); len(n) > 0 {
+		return "it holds git repositories of its own whose files the server doesn't have: " + strings.Join(n, ", ")
+	}
+	return c.notDeletable(l)
+}
+
+// notDeletable is the last guard against deleting the wrong thing: it says
+// why l's folder isn't one projectvault would delete or empty, or "".
+func (c *Client) notDeletable(l *local) string {
 	home, _ := os.UserHomeDir()
 	f, _ := c.folder()
 	top := filepath.Clean(l.top)
@@ -964,6 +1025,76 @@ func (c *Client) safeToRemove(l *local, head string) string {
 		return "it's not a plain checkout folder"
 	}
 	return ""
+}
+
+// nestedRepos lists folders in the checkout that are git repositories of
+// their own: recorded as pointers (gitlinks) with files in them, and, with
+// untracked set, ones not yet added that git add -A would turn into pointers.
+// The server never gets their files, so deleting them would lose them.
+func (l *local) nestedRepos(untracked bool) []string {
+	var out []string
+	if b, err := l.git.run("ls-files", "-s", "-z"); err == nil {
+		for _, e := range strings.Split(string(b), "\x00") {
+			if !strings.HasPrefix(e, "160000 ") {
+				continue
+			}
+			_, p, ok := strings.Cut(e, "\t")
+			if !ok {
+				continue
+			}
+			if ents, err := os.ReadDir(filepath.Join(l.top, p)); err == nil && len(ents) > 0 {
+				out = append(out, p)
+			}
+		}
+	}
+	if untracked {
+		if b, err := l.git.run("ls-files", "--others", "--exclude-standard", "--directory", "-z"); err == nil {
+			for _, p := range strings.Split(string(b), "\x00") {
+				if p == "" || !strings.HasSuffix(p, "/") {
+					continue
+				}
+				// A wholly untracked folder is listed once: look inside it.
+				_ = filepath.WalkDir(filepath.Join(l.top, p), func(path string, d fs.DirEntry, err error) error {
+					if err != nil || !d.IsDir() {
+						return nil
+					}
+					if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+						if rel, err := filepath.Rel(l.top, path); err == nil {
+							out = append(out, filepath.ToSlash(rel))
+						}
+						return filepath.SkipDir
+					}
+					return nil
+				})
+			}
+		}
+	}
+	return out
+}
+
+// emptyFolder deletes everything inside dir, hidden files included, and
+// keeps dir itself. .git goes last, so a failure part way leaves the history.
+func emptyFolder(dir string) error {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var gitEnt bool
+	for _, e := range ents {
+		if e.Name() == ".git" {
+			gitEnt = true
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	if gitEnt {
+		if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func inside(p, dir string) bool {

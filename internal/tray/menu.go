@@ -13,6 +13,7 @@ import (
 // Action kinds.
 const (
 	DoReturn   = "return"
+	DoEmpty    = "return-empty" // return, keep the folder, delete what's inside
 	DoFolder   = "folder"
 	DoClaude   = "claude"
 	DoPage     = "page" // a project's web page
@@ -101,6 +102,8 @@ func checkoutItem(m client.Mine) Item {
 		it.Children = append(it.Children,
 			Item{Label: "Return", Action: &Action{Kind: DoReturn, Project: m.Project, Folder: m.Folder},
 				Tooltip: "Hand the work back to the server and remove this copy"},
+			Item{Label: "Return, keep empty folder", Action: &Action{Kind: DoEmpty, Project: m.Project, Folder: m.Folder},
+				Tooltip: "Hand the work back and delete the files, but keep the folder (for a Claude session working in it)"},
 			Item{Label: FolderWord(), Action: &Action{Kind: DoFolder, Project: m.Project, Folder: m.Folder}},
 			Item{Label: "Open in Claude", Action: &Action{Kind: DoClaude, Project: m.Project, Folder: m.Folder},
 				Tooltip: "A terminal in this folder, running claude"},

@@ -248,8 +248,8 @@ func (a *app) do(act Action) {
 			msg += fmt.Sprintf(". Also checked out on %d other computer(s).", len(res.Others))
 		}
 		a.notify("Checked out "+act.Project, msg)
-	case DoReturn:
-		res, err := a.c.In(act.Folder).Return("", false)
+	case DoReturn, DoEmpty:
+		res, err := a.c.In(act.Folder).ReturnWith("", client.ReturnOptions{Empty: act.Kind == DoEmpty})
 		if err != nil {
 			if client.ExitCode(err) == client.ExitRefused {
 				a.notify(act.Project+" wasn't returned", firstLine(err.Error())+" Your work is safe. Open in Claude to sync and fix.")
@@ -261,6 +261,8 @@ func (a *app) do(act Action) {
 		msg := "The server has the work."
 		if res.Removed {
 			msg += " The local copy was removed."
+		} else if res.Emptied {
+			msg += " The local folder was emptied and kept."
 		} else if res.Kept != "" {
 			msg += " The local copy was kept: " + res.Kept
 		}

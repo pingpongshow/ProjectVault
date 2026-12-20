@@ -628,3 +628,149 @@ func TestFileTokens(t *testing.T) {
 		t.Fatal(fi.Mode())
 	}
 }
+
+// return --empty hands the work back, deletes everything inside the folder,
+// hidden files included, and keeps the folder; checkout then fills it again,
+// also from inside it with ".".
+func TestReturnEmptyThenCheckoutAgain(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, out := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+	write(t, res.Dir, "new.txt", "new\n")
+	write(t, res.Dir, ".hidden/x", "hidden\n")
+	write(t, res.Dir, "debug.log", "ignored\n")
+	r, err := c.ReturnWith("Add new", ReturnOptions{Empty: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.State != "returned" || !r.Emptied || r.Removed || r.Kept != "" {
+		t.Fatalf("%+v", r)
+	}
+	if fi, err := os.Stat(res.Dir); err != nil || !fi.IsDir() {
+		t.Fatal("folder gone:", err)
+	}
+	if ents, _ := os.ReadDir(res.Dir); len(ents) != 0 {
+		t.Fatal("folder not empty:", ents)
+	}
+	if read(t, srvDir, "new.txt") != "new\n" || read(t, srvDir, ".hidden/x") != "hidden\n" {
+		t.Fatal("server missing the work")
+	}
+	if !strings.Contains(out.String(), "Emptied") {
+		t.Fatal(out.String())
+	}
+
+	// Finder may have left a .DS_Store; checkout "." from inside fills it.
+	write(t, res.Dir, ".DS_Store", "finder\n")
+	c.Dir = res.Dir
+	again, err := c.Checkout("demo", ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Dir != res.Dir || again.Checkout == res.Checkout {
+		t.Fatalf("%+v", again)
+	}
+	if read(t, res.Dir, "new.txt") != "new\n" || read(t, res.Dir, "a.txt") != "one\ntwo\nthree\n" {
+		t.Fatal("not filled in place")
+	}
+	if st, err := c.Status(); err != nil || st.Checkout != again.Checkout {
+		t.Fatal(st, err)
+	}
+
+	// And the whole cycle again, with checkout's default folder.
+	if _, err := c.ReturnWith("", ReturnOptions{Empty: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Checkout("demo", ""); err == nil {
+		// The default folder is <checkout folder>/demo, which is res.Dir.
+		if !exists(filepath.Join(res.Dir, "a.txt")) {
+			t.Fatal("default checkout didn't fill the folder")
+		}
+	} else {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckoutRefusesNonEmptyFolder(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "demo")
+	c, _ := e.computer(t, "MacBook")
+	dir := filepath.Join(t.TempDir(), "here")
+	write(t, dir, ".DS_Store", "x")
+	write(t, dir, "mine.txt", "mine\n")
+	if _, err := c.Checkout("demo", dir); err == nil || !strings.Contains(err.Error(), "isn't empty") {
+		t.Fatal(err)
+	}
+	if read(t, dir, "mine.txt") != "mine\n" || !exists(filepath.Join(dir, ".DS_Store")) {
+		t.Fatal("touched the folder")
+	}
+}
+
+func TestReturnEmptyRefusals(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+
+	if _, err := c.ReturnWith("", ReturnOptions{Keep: true, Empty: true}); err == nil {
+		t.Fatal("--keep with --empty")
+	}
+
+	// A git repository of its own inside the checkout: its files would be
+	// lost, so nothing is handed back and nothing is deleted.
+	nested := filepath.Join(res.Dir, "vendor", "lib")
+	write(t, nested, "lib.go", "package lib\n")
+	gitIn(t, nested, "init", "-q")
+	gitIn(t, nested, "add", "-A")
+	gitIn(t, nested, "commit", "-q", "-m", "lib")
+	write(t, res.Dir, "a.txt", "changed\n")
+	_, err := c.ReturnWith("", ReturnOptions{Empty: true})
+	if ExitCode(err) != ExitRefused || !strings.Contains(err.Error(), "vendor/lib") {
+		t.Fatal(err)
+	}
+	if read(t, res.Dir, "a.txt") != "changed\n" || !exists(filepath.Join(nested, "lib.go")) {
+		t.Fatal("files touched")
+	}
+	if read(t, srvDir, "a.txt") != "one\ntwo\nthree\n" {
+		t.Fatal("handed back anyway")
+	}
+	if got := checkoutState(e, res.Checkout); got != "open" {
+		t.Fatal(got)
+	}
+	// Without it, the same return goes through.
+	os.RemoveAll(filepath.Join(res.Dir, "vendor"))
+	if r, err := c.ReturnWith("", ReturnOptions{Empty: true}); err != nil || !r.Emptied {
+		t.Fatal(r, err)
+	}
+	if read(t, srvDir, "a.txt") != "changed\n" {
+		t.Fatal("not handed back")
+	}
+}
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if _, err := (gitRun{dir: dir}).run(args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A plain return keeps the folder when a git repository of its own inside it
+// went to the server only as a pointer.
+func TestReturnKeepsFolderWithNestedRepo(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "demo")
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+	nested := filepath.Join(res.Dir, "lib")
+	write(t, nested, "lib.go", "package lib\n")
+	gitIn(t, nested, "init", "-q")
+	gitIn(t, nested, "add", "-A")
+	gitIn(t, nested, "commit", "-q", "-m", "lib")
+	r, err := c.Return("", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Removed || !strings.Contains(r.Kept, "lib") || !exists(filepath.Join(nested, "lib.go")) {
+		t.Fatalf("%+v", r)
+	}
+}

@@ -44,8 +44,11 @@ func TestModel(t *testing.T) {
 	if a == nil || a.Label != "alpha — 3 unsaved · 1 not returned" {
 		t.Fatal(labels(items))
 	}
-	if got := labels(a.Children); strings.Join(got, "|") != "Return|"+FolderWord()+"|Open in Claude|Open web page" {
+	if got := labels(a.Children); strings.Join(got, "|") != "Return|Return, keep empty folder|"+FolderWord()+"|Open in Claude|Open web page" {
 		t.Fatal(got)
+	}
+	if e := a.Children[1].Action; e.Kind != DoEmpty || e.Folder != "/w/alpha" {
+		t.Fatal(e)
 	}
 	if a.Children[0].Action.Kind != DoReturn || a.Children[0].Action.Folder != "/w/alpha" {
 		t.Fatal(a.Children[0].Action)
@@ -211,7 +214,7 @@ func TestMissingFolderOffersEnd(t *testing.T) {
 		if c.Action != nil && c.Action.Kind == DoEnd && c.Action.Project == "marquee" {
 			found = true
 		}
-		if c.Action != nil && (c.Action.Kind == DoReturn || c.Action.Kind == DoFolder) {
+		if c.Action != nil && (c.Action.Kind == DoReturn || c.Action.Kind == DoEmpty || c.Action.Kind == DoFolder) {
 			t.Fatal("offers", c.Label, "for a missing folder")
 		}
 	}

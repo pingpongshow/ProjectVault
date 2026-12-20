@@ -23,7 +23,8 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
   projectvault checkouts                           what this computer has checked out
   projectvault status                              where this checkout stands
   projectvault sync                                take in the server's changes
-  projectvault return [-m msg] [--keep]            hand the work back (removes the folder unless --keep)
+  projectvault return [-m msg] [--keep|--empty]    hand the work back: removes the folder; --keep leaves it as it is;
+                                                   --empty deletes what's inside and keeps the empty folder
   projectvault end <name>                          end a checkout whose folder is gone (its work is kept on the server)
   projectvault publish [name] [--dry-run]          publish to GitHub
   projectvault publish [name] --line-up-again      start the public history over from the project as it is now (then a dry run)
@@ -76,7 +77,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "machine-readable output")
 	var name, msg *string
-	var keep, dry *bool
+	var keep, empty, dry *bool
 	var gitDir, unsure *string
 	var each *bool
 	var again *bool
@@ -88,6 +89,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "return":
 		msg = fs.String("m", "", "commit message")
 		keep = fs.Bool("keep", false, "keep the local folder")
+		empty = fs.Bool("empty", false, "delete what's inside the local folder but keep the folder")
 	case "publish":
 		dry = fs.Bool("dry-run", false, "check only, don't push")
 		again = fs.Bool("line-up-again", false, "start the public history over from the project as it is now, then show a dry run")
@@ -125,6 +127,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return ""
 	}
 
+	if cmd == "return" && *keep && *empty {
+		return fail(stdout, stderr, *jsonOut, errors.New("--keep and --empty don't go together: --keep leaves the files, --empty deletes them and keeps the folder"))
+	}
+
 	c, err := client.New()
 	if err != nil {
 		return fail(stdout, stderr, *jsonOut, err)
@@ -147,7 +153,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "sync":
 		res, err = c.Sync()
 	case "return":
-		res, err = c.Return(*msg, *keep)
+		res, err = c.ReturnWith(*msg, client.ReturnOptions{Keep: *keep, Empty: *empty})
 	case "publish":
 		if *again {
 			res, err = c.LineUpAgain(arg(0))
