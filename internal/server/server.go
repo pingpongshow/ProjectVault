@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pingpongshow/projectvault/internal/publish"
 	"github.com/pingpongshow/projectvault/internal/store"
 	"github.com/pingpongshow/projectvault/internal/vault"
 )
@@ -64,6 +65,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/projects/{name}", s.device(s.apiProject))
 	m.HandleFunc("POST /api/projects/{name}/checkouts", s.device(s.apiCheckout))
 	m.HandleFunc("POST /api/projects/{name}/publish", s.device(s.apiPublish))
+	m.HandleFunc("POST /api/projects/{name}/lineup-again", s.device(s.apiLineUpAgain))
 	m.HandleFunc("POST /api/projects/{name}/import", s.device(s.apiImport))
 	m.HandleFunc("GET /api/checkouts/{id}", s.device(s.apiCheckoutGet))
 	m.HandleFunc("POST /api/checkouts/{id}/return", s.device(s.apiReturn))
@@ -525,6 +527,32 @@ func (s *Server) apiReturn(w http.ResponseWriter, r *http.Request, d *store.Devi
 		status = http.StatusConflict
 	}
 	writeJSON(w, status, res)
+}
+
+// apiLineUpAgain moves the start of a project's public history to its head
+// (see publish.LineUpAgain).
+func (s *Server) apiLineUpAgain(w http.ResponseWriter, r *http.Request, d *store.Device) {
+	name := r.PathValue("name")
+	repo, err := s.V.Repo(name)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	tok := ""
+	s.Store.View(func(st *store.State) { tok = st.GitHubToken })
+	release := s.V.Lock(name)
+	kind, err := publish.LineUpAgain(repo, name, tok)
+	release()
+	if err != nil {
+		var pe interface{ Refused() bool }
+		if errors.As(err, &pe) && pe.Refused() {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "refused"})
+			return
+		}
+		failErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"base": kind})
 }
 
 func (s *Server) apiPublish(w http.ResponseWriter, r *http.Request, d *store.Device) {

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"github.com/pingpongshow/projectvault/internal/publish"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,5 +112,46 @@ func TestEndMissingFolder(t *testing.T) {
 	}
 	if _, err := mac.End("alpha"); err == nil {
 		t.Fatal("nothing left to end, but no error")
+	}
+}
+
+func TestLineUpAgainCommand(t *testing.T) {
+	e := newEnv(t)
+	srv := e.project(t, "alpha")
+	gh := filepath.Join(t.TempDir(), "gh.git")
+	git(t, srv, "init", "-q", "--bare", gh)
+	// GitHub starts with the project's own history (as a project pushed by
+	// hand before it came into ProjectVault).
+	git(t, srv, "push", "-q", gh, "HEAD:refs/heads/main")
+	write(t, srv, ".projectvault.toml", "[public]\ngithub = \""+gh+"\"\nnever = [\"PLAN.md\"]\n")
+	if _, err := e.v.SaveVersion("alpha", "Rules"); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Publish = func(p string, dry bool) (any, error) {
+		r, err := e.v.Repo(p)
+		if err != nil {
+			return nil, err
+		}
+		return publish.Publish(r, p, publish.Options{Who: publish.Identity{Name: "pub", Email: "tester@example.invalid"}, Dry: dry})
+	}
+	mac, _ := e.computer(t, "MacBook")
+	if _, err := mac.Publish("alpha", true); err != nil { // sets the base
+		t.Fatal(err)
+	}
+	// Someone pushes to GitHub by hand, a commit that isn't in the project.
+	other := filepath.Join(t.TempDir(), "o")
+	git(t, "/", "clone", "-q", gh, other)
+	write(t, other, "b.txt", "b\n")
+	git(t, other, "add", "-A")
+	git(t, other, "commit", "-q", "-m", "by hand")
+	git(t, other, "push", "-q", "origin", "HEAD")
+	if _, err := mac.LineUpAgain("alpha"); ExitCode(err) != ExitRefused {
+		t.Fatalf("foreign commit: %v", err)
+	}
+	// Brought into the project, it lines up with nothing new to publish.
+	git(t, srv, "pull", "-q", "--no-rebase", "--no-edit", gh, "HEAD")
+	out, err := mac.LineUpAgain("alpha")
+	if err != nil || out.NewCommits != 0 {
+		t.Fatalf("%+v %v", out, err)
 	}
 }

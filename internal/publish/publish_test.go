@@ -423,6 +423,16 @@ func TestLineUpAgain(t *testing.T) {
 	if _, err := LineUpAgain(r, "p", ""); !errors.As(err, &ref) {
 		t.Fatal("expected refusal, got", err)
 	}
+	// Once that commit is in the project's own history, it lines up again,
+	// with nothing new to publish.
+	run(t, r, "pull", "-q", "--no-rebase", gh, "main")
+	if _, err := LineUpAgain(r, "p", ""); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Publish(r, "p", Options{Who: who, Dry: true})
+	if err != nil || res.NewCommits != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
 }
 
 // .env.example is public, and a .env already on GitHub

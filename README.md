@@ -48,6 +48,7 @@ projectvault sync                         # take the server's changes in
 projectvault return [-m msg] [--keep]     # hand the work back; the local copy is removed
 projectvault end <name>                   # a checkout whose folder was deleted: its work stays on the server
 projectvault publish [name] [--dry-run]
+projectvault publish [name] --line-up-again   # start the public history over from the project as it is now
 projectvault open [name]
 projectvault config [key [value]]         # server, device, folder
 projectvault checkouts                    # what this computer has checked out
@@ -103,8 +104,9 @@ kept as GitHub has it, with a warning: decide with a rule of your own.
 
 New rules apply to every commit not yet on GitHub, so a path made private later
 never appears in the public history. What GitHub already has stays as it is. While
-GitHub has nothing that didn't come from here, **Line up again** on the Public page
-starts the public history over from the project as it is now.
+GitHub has nothing that isn't in the project's history, **Line up again** on the
+Public page (or `projectvault publish --line-up-again`) starts the public history
+over from the project as it is now.
 
 The API is in [docs/api.md](docs/api.md).
 

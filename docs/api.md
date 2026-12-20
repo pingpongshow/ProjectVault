@@ -83,6 +83,11 @@ and push to the refs above. The branch is `main` (see the project's `branch`).
 
 ## Publish
 
+`POST /api/projects/{name}/lineup-again` → `200 {"base":"lined-up"|"new"}`: the
+public history starts over from the project's head; the next publish brings
+GitHub in line with it. `409 refused` if GitHub has commits that are neither from
+this project's publishes nor in its history.
+
 | Request | Answer |
 |---|---|
 | `POST /api/projects/{name}/publish` `{"dry_run":true}` | `200 Result` · `409 {"code":"refused","error":"…","result":Result}` when the check found something or GitHub moved |

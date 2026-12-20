@@ -988,6 +988,45 @@ type PublishOutcome struct {
 }
 
 // Publish publishes a project to GitHub (or checks it, with dry).
+// LineUpAgain moves the start of a project's public history to its head, so
+// the next publish brings GitHub in line with it as it is now. Then it shows
+// what a publish would do.
+func (c *Client) LineUpAgain(name string) (*PublishOutcome, error) {
+	server := ""
+	if name == "" {
+		l, err := c.here()
+		if err != nil {
+			return nil, errors.New("give a project name, or run this inside a checkout")
+		}
+		name, server = l.Project, l.Server
+	}
+	server, tok, err := c.auth(server)
+	if err != nil {
+		return nil, err
+	}
+	var ans struct {
+		Base string `json:"base"`
+	}
+	status, body, err := c.raw(server, tok, "POST", "/api/projects/"+url.PathEscape(name)+"/lineup-again", nil)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
+	case http.StatusOK:
+		_ = json.Unmarshal(body, &ans)
+	case http.StatusConflict:
+		var a struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(body, &a)
+		return nil, refused(nil, "Not lined up: %s", a.Error)
+	default:
+		return nil, errorFrom(status, body)
+	}
+	c.say("Lined up %s again (%s).", name, ans.Base)
+	return c.Publish(name, true)
+}
+
 func (c *Client) Publish(name string, dry bool) (*PublishOutcome, error) {
 	server := ""
 	if name == "" {

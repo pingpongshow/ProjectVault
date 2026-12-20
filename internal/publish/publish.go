@@ -144,9 +144,6 @@ func LineUpAgain(r gitx.Repo, project, token string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if tip != base.Public && tip != r.Config(cfgPushed) {
-		return "", &Refusal{Reason: "GitHub has commits that didn't come from here, so " + project + " can't be lined up again from this page."}
-	}
 	head, err := r.Resolve("refs/heads/" + privateBranch)
 	if err != nil {
 		return "", err
@@ -159,6 +156,13 @@ func LineUpAgain(r gitx.Repo, project, token string) (string, error) {
 	}
 	if err := fetchRemote(rr, url, rules.Public.Branch); err != nil {
 		return "", err
+	}
+	// GitHub must be where this project left it, or at a commit that is in
+	// the project's own history (pushed there by hand, then brought in here).
+	if tip != base.Public && tip != r.Config(cfgPushed) {
+		if in, err := r.IsAncestor(tip, head); err != nil || !in {
+			return "", &Refusal{Reason: "GitHub has commits that didn't come from here, so " + project + " can't be lined up again."}
+		}
 	}
 	return "lined-up", SetBase(r, Base{Private: head, Public: tip})
 }

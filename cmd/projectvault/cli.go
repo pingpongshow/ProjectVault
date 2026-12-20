@@ -26,6 +26,7 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
   projectvault return [-m msg] [--keep]            hand the work back (removes the folder unless --keep)
   projectvault end <name>                          end a checkout whose folder is gone (its work is kept on the server)
   projectvault publish [name] [--dry-run]          publish to GitHub
+  projectvault publish [name] --line-up-again      start the public history over from the project as it is now (then a dry run)
   projectvault import <folder|zip> [--name N] [--git-dir DIR] [--unsure private|leave] [--dry-run]
           [--never PATTERN ...] [--github URL]
                                                    bring a project in, with its history and private files
@@ -78,6 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var keep, dry *bool
 	var gitDir, unsure *string
 	var each *bool
+	var again *bool
 	var never []string
 	var github *string
 	switch cmd {
@@ -88,6 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		keep = fs.Bool("keep", false, "keep the local folder")
 	case "publish":
 		dry = fs.Bool("dry-run", false, "check only, don't push")
+		again = fs.Bool("line-up-again", false, "start the public history over from the project as it is now, then show a dry run")
 	case "import":
 		name = fs.String("name", "", "project name (default: the folder's name)")
 		gitDir = fs.String("git-dir", "", "a separate git folder with the history")
@@ -146,7 +149,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "return":
 		res, err = c.Return(*msg, *keep)
 	case "publish":
-		res, err = c.Publish(arg(0), *dry)
+		if *again {
+			res, err = c.LineUpAgain(arg(0))
+		} else {
+			res, err = c.Publish(arg(0), *dry)
+		}
 	case "end":
 		res, err = c.End(arg(0))
 	case "open":
