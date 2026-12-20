@@ -324,3 +324,62 @@ func TestImportRulesNotRepeated(t *testing.T) {
 		t.Fatalf("rules: %q", res.Rules)
 	}
 }
+
+// A private folder, or a new folder, that holds git repositories (at any
+// depth) brings their files in as plain files and their history as a bundle.
+func TestImportFolderHoldingRepos(t *testing.T) {
+	e := newEnv(t)
+	c, _ := e.computer(t, "mac")
+	src := master(t)
+	repo := func(dir, file, text string) {
+		write(t, dir, file, text)
+		git(t, dir, "init", "-q", "-b", "main")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-q", "-m", "in "+filepath.Base(dir))
+	}
+	repo(filepath.Join(src, "notes", "web"), "index.html", "<p>web</p>\n")      // in an ignored folder
+	repo(filepath.Join(src, "notes", "deep", "er", "fw"), "fw.c", "int x;\n")   // deeper
+	repo(filepath.Join(src, "extras", "lib"), "lib.py", "x = 1\n")              // asked about, kept private
+	repo(filepath.Join(src, "extras", "lib", "sub"), "sub.txt", "inside lib\n") // a repo inside a repo
+	before := fingerprint(t, src)
+
+	res, err := c.Import(src, ImportOptions{Unsure: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint(t, src) != before {
+		t.Fatal("the source changed")
+	}
+	srv := filepath.Join(e.v.Root, "Gadget")
+	for f, want := range map[string]string{
+		"notes/web/index.html": "<p>web</p>\n", "notes/deep/er/fw/fw.c": "int x;\n",
+		"extras/lib/lib.py": "x = 1\n", "extras/lib/sub/sub.txt": "inside lib\n",
+	} {
+		if read(t, srv, f) != want {
+			t.Fatalf("%s missing on the server", f)
+		}
+	}
+	if links := git(t, srv, "ls-files", "-s"); strings.Contains(links, "160000") {
+		t.Fatalf("stored as pointers:\n%s", links)
+	}
+	want := []string{"extras/lib/.git.bundle", "extras/lib/sub/.git.bundle", "notes/deep/er/fw/.git.bundle", "notes/web/.git.bundle"}
+	if strings.Join(res.Histories, ",") != strings.Join(want, ",") {
+		t.Fatalf("histories: %v", res.Histories)
+	}
+	// Each bundle holds its own repository's history, and it is tracked.
+	for _, b := range want {
+		if git(t, srv, "ls-files", b) != b {
+			t.Fatalf("%s not in history", b)
+		}
+		dst := filepath.Join(t.TempDir(), "x")
+		git(t, filepath.Dir(dst), "clone", "-q", filepath.Join(srv, b), dst)
+		if got := git(t, dst, "log", "--format=%s"); got != "in "+filepath.Base(filepath.Dir(filepath.Join(srv, b))) {
+			t.Fatalf("%s: %q", b, got)
+		}
+	}
+	// The bundles are inside private folders, so no rule of their own.
+	rules := read(t, srv, ".projectvault.toml")
+	if !strings.Contains(rules, `"/extras/lib/"`) || !strings.Contains(rules, `"/notes/"`) || strings.Contains(rules, "bundle") {
+		t.Fatal(rules)
+	}
+}

@@ -55,7 +55,14 @@ type ImportResult struct {
 	GitHub      string       `json:"github"`
 	Imported    bool         `json:"imported"`
 	Notes       []string     `json:"notes"`
+	Histories   []string     `json:"histories"` // nested repositories' history, kept as private git bundles
+
+	nested []string // git repositories inside what goes in, to store as plain files
 }
+
+// bundleName is the file beside a nested repository's files that keeps its
+// history once it goes in as plain files.
+const bundleName = ".git.bundle"
 
 // Build output and other things that are never worth keeping. A folder or file
 // matches if any part of its path is one of these names, or it ends like one.
@@ -96,7 +103,7 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 		return nil, err
 	}
 	res := &ImportResult{Source: src, Private: []ImportItem{}, Left: []ImportItem{}, Unsure: []ImportItem{},
-		Rules: []string{}, Notes: []string{}, Branches: []string{}}
+		Rules: []string{}, Notes: []string{}, Branches: []string{}, Histories: []string{}}
 
 	tmp, err := os.MkdirTemp("", "projectvault-import-")
 	if err != nil {
@@ -228,13 +235,16 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 	if err != nil {
 		return res, err
 	}
-	var exclude []string
+	var exclude, untrackedDirs []string
 	for _, p := range pc.changed {
 		if strings.HasSuffix(p, "/") && hasGit(filepath.Join(work, p)) {
 			res.Unsure = append(res.Unsure, ImportItem{Path: strings.TrimSuffix(p, "/"), Dir: true,
 				Size: sizeOf(filepath.Join(work, p)), Why: "a git repository of its own"})
 			exclude = append(exclude, "/"+p)
 			continue
+		}
+		if strings.HasSuffix(p, "/") {
+			untrackedDirs = append(untrackedDirs, strings.TrimSuffix(p, "/"))
 		}
 		res.Uncommitted++
 	}
@@ -290,9 +300,6 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 		}
 		switch choice {
 		case "private":
-			if it.Why == "a git repository of its own" {
-				res.Notes = append(res.Notes, it.Path+": its files are kept, its own history isn't.")
-			}
 			res.Private = append(res.Private, it)
 		case "leave":
 			res.Left = append(res.Left, it)
@@ -315,6 +322,33 @@ func (c *Client) Import(source string, o ImportOptions) (*ImportResult, error) {
 		}
 		if !covered.Private(q) {
 			res.Rules = append(res.Rules, r)
+		}
+	}
+	// Git repositories at any depth inside a folder that goes in (kept as
+	// private files, or new and not yet committed) would go in as empty
+	// pointers. They go in as plain files, their history as a private bundle.
+	var roots []string
+	for _, it := range res.Private {
+		if it.Dir {
+			roots = append(roots, it.Path)
+		}
+	}
+	roots = append(roots, untrackedDirs...)
+	for _, r := range roots {
+		for _, n := range nestedGit(work, r) {
+			if slices.Contains(res.nested, n) {
+				continue
+			}
+			res.nested = append(res.nested, n)
+			b := n + "/" + bundleName
+			res.Histories = append(res.Histories, b)
+			res.Notes = append(res.Notes, n+": a git repository of its own; its files go in as plain files, its history as "+b+" (private).")
+		}
+	}
+	covered = publish.NewMatcher(res.Rules)
+	for _, b := range res.Histories {
+		if !covered.Private(b) {
+			res.Rules = append(res.Rules, "/"+b)
 		}
 	}
 
@@ -417,6 +451,39 @@ func (c *Client) importCommits(g gitRun, res *ImportResult) error {
 		}
 		return nil
 	}
+	// Nested repositories (in the copy only) give their history to a bundle
+	// and lose their .git, so their files go in as files and not as a link to
+	// another repository. Deepest first, so each bundles its own history.
+	nested := slices.Clone(res.nested)
+	sort.Slice(nested, func(i, j int) bool { return len(nested[i]) > len(nested[j]) })
+	var kept []string
+	for _, n := range nested {
+		dir := filepath.Join(g.dir, filepath.FromSlash(n))
+		ng := gitRun{dir: dir}
+		b := n + "/" + bundleName
+		// Only its own history: a broken .git file would make git find the
+		// project's repository above it instead.
+		top, terr := ng.line("rev-parse", "--show-toplevel")
+		if rt, err := filepath.EvalSymlinks(top); err == nil {
+			top = rt
+		}
+		if rd, err := filepath.EvalSymlinks(dir); err == nil && (terr != nil || top != rd) {
+			terr = errors.New("not its own repository")
+		}
+		if terr != nil {
+			res.Notes = append(res.Notes, n+": its history couldn't be read (its files are kept).")
+		} else if _, err := ng.run("bundle", "create", "-q", bundleName, "--all"); err != nil {
+			os.Remove(filepath.Join(dir, bundleName))
+			res.Notes = append(res.Notes, n+": no history to keep (its files are kept).")
+		} else {
+			kept = append(kept, b)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+			return err
+		}
+	}
+	sort.Strings(kept)
+	res.Histories = nonNil(kept)
 	if res.Uncommitted > 0 {
 		if err := ident(); err != nil {
 			return err
@@ -432,15 +499,6 @@ func (c *Client) importCommits(g gitRun, res *ImportResult) error {
 			return err
 		}
 	}
-	// A nested repository kept as private files loses its .git (in the copy only),
-	// so its files go in as files and not as a link to another repository.
-	for _, it := range res.Private {
-		if it.Dir && hasGit(filepath.Join(g.dir, it.Path)) {
-			if err := os.RemoveAll(filepath.Join(g.dir, it.Path, ".git")); err != nil {
-				return err
-			}
-		}
-	}
 	rules := rulesText(res)
 	if err := os.WriteFile(filepath.Join(g.dir, ".projectvault.toml"), []byte(rules), 0o644); err != nil {
 		return err
@@ -449,6 +507,7 @@ func (c *Client) importCommits(g gitRun, res *ImportResult) error {
 	for _, it := range res.Private {
 		args = append(args, it.Path)
 	}
+	args = append(args, res.Histories...)
 	if _, err := g.run(args...); err != nil {
 		return err
 	}
@@ -481,6 +540,27 @@ func githubURL(u string) string {
 		return ""
 	}
 	return "https://github.com/" + m[1] + "/" + m[2]
+}
+
+// nestedGit lists the git repositories in work/root, root itself included,
+// at any depth, as paths relative to work.
+func nestedGit(work, root string) []string {
+	var out []string
+	_ = filepath.WalkDir(filepath.Join(work, filepath.FromSlash(root)), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if hasGit(p) {
+			if rel, err := filepath.Rel(work, p); err == nil {
+				out = append(out, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	return out
 }
 
 func hasGit(p string) bool {
