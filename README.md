@@ -42,10 +42,11 @@ by the app at `/download/`). Its commands are for people, scripts and Claude Cod
 ```
 projectvault login http://server:7700     # approve the code under Settings, Devices
 projectvault list
-projectvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set otherwise
+projectvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set otherwise; an empty folder is filled in place
 projectvault status
 projectvault sync                         # take the server's changes in
-projectvault return [-m msg] [--keep]     # hand the work back; the local copy is removed
+projectvault return [-m msg] [--keep|--empty]  # hand the work back; the local copy is removed
+                                          # --keep leaves it; --empty deletes what's inside and keeps the folder
 projectvault end <name>                   # a checkout whose folder was deleted: its work stays on the server
 projectvault publish [name] [--dry-run]
 projectvault publish [name] --line-up-again   # start the public history over from the project as it is now
@@ -83,7 +84,9 @@ history kept elsewhere). Uncommitted work becomes a commit "Work not yet
 committed". Files git ignored are added as private files, and the rules mark them
 never public; build output (`node_modules`, `build`, `.DS_Store`, …) is left out.
 Large files and nested repositories need a choice: asked at the terminal, or
-given with `--unsure private|leave`. `--dry-run` shows all this and sends nothing;
+given with `--unsure private|leave`. A git repository inside what goes in, at
+any depth, goes in as plain files, with its history beside them as a private
+`.git.bundle` (`git clone .git.bundle` gets it back). `--dry-run` shows all this and sends nothing;
 `--each <folder>` imports every folder and zip in a folder.
 
 ## Public rules
