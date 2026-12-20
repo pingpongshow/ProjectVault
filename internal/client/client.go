@@ -14,11 +14,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/pingpongshow/projectvault/internal/publish"
 )
 
 // Exit codes.
@@ -811,6 +814,7 @@ type ReturnResult struct {
 	Merged    bool     `json:"merged"`
 	Committed bool     `json:"committed"`
 	Conflicts []string `json:"conflicts"`
+	Private   []string `json:"private"`        // ignored files handed back as private files
 	Removed   bool     `json:"removed"`        // local folder deleted
 	Emptied   bool     `json:"emptied"`        // its contents deleted, the folder kept (--empty)
 	Kept      string   `json:"kept,omitempty"` // why the folder (or its contents) was kept
@@ -860,7 +864,7 @@ func (c *Client) ReturnWith(message string, o ReturnOptions) (*ReturnResult, err
 	if info.State == "returned" || info.State == "ended" {
 		return nil, fmt.Errorf("checkout %s is %s already; projectvault checkout %s for a new one", l.Checkout, info.State, l.Project)
 	}
-	r := &ReturnResult{Project: l.Project, Checkout: l.Checkout, Dir: l.top, Conflicts: []string{}}
+	r := &ReturnResult{Project: l.Project, Checkout: l.Checkout, Dir: l.top, Conflicts: []string{}, Private: []string{}}
 	pc, err := l.git.status()
 	if err != nil {
 		return nil, err
@@ -884,8 +888,31 @@ func (c *Client) ReturnWith(message string, o ReturnOptions) (*ReturnResult, err
 		return nil, refused(r, "Conflict markers (<<<<<<< >>>>>>>) are still in: %s. Fix them, then projectvault return.", strings.Join(m, ", "))
 	}
 
+	// The folder goes (or is emptied) after the return: files git ignores
+	// would go with it. Build output may; anything else is handed back as a
+	// private file, the way import keeps them, or the return is refused.
+	var private []string
+	if !keep {
+		var stop []string
+		private, stop = l.ignoredLeft()
+		if len(stop) > 0 {
+			r.State = "open"
+			r.Kept = "ignored files that can't be handed back"
+			return nil, refused(r, "Not returned: these files are ignored by git and wouldn't reach the server, so they'd be lost with the folder: %s. Move them out of the folder, or use projectvault return --keep.", strings.Join(stop, ", "))
+		}
+	}
 	if _, err := l.git.run("add", "-A"); err != nil {
 		return nil, err
+	}
+	if len(private) > 0 {
+		if err := l.neverPublic(private); err != nil {
+			return nil, fmt.Errorf("couldn't mark the ignored files never public: %w", err)
+		}
+		if _, err := l.git.run(append([]string{"add", "-f", "--", publish.RulesFile}, private...)...); err != nil {
+			return nil, err
+		}
+		r.Private = private
+		c.say("Handing back %d ignored file(s) as private files (never public): %s", len(private), strings.Join(private, ", "))
 	}
 	_, derr := l.git.run("diff", "--cached", "--quiet")
 	staged := gitCode(derr) == 1
@@ -1070,6 +1097,135 @@ func (l *local) nestedRepos(untracked bool) []string {
 		}
 	}
 	return out
+}
+
+// ignoredLeft sorts the files git ignores and doesn't track: private lists
+// the ones to hand back as private files; stop lists the ones that can't be
+// (a git repository of its own, or larger than MaxPrivate). Build output
+// (node_modules, *.log, .DS_Store, …) is in neither: it goes with the folder.
+func (l *local) ignoredLeft() (private, stop []string) {
+	b, err := l.git.run("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, []string{"(git couldn't list the ignored files)"}
+	}
+	for _, p := range strings.Split(string(b), "\x00") {
+		if p == "" || isBuild(p) {
+			continue
+		}
+		path := strings.TrimSuffix(p, "/")
+		full := filepath.Join(l.top, filepath.FromSlash(path))
+		switch {
+		case strings.HasSuffix(p, "/") && len(nestedGit(l.top, path)) > 0:
+			stop = append(stop, path+" (holds a git repository of its own)")
+		case sizeOf(full) > MaxPrivate:
+			stop = append(stop, fmt.Sprintf("%s (%d MB)", path, sizeOf(full)>>20))
+		default:
+			private = append(private, path)
+		}
+	}
+	return private, stop
+}
+
+// neverPublic adds never-public rules for paths the project's rules don't
+// already keep private.
+func (l *local) neverPublic(paths []string) error {
+	rf := filepath.Join(l.top, publish.RulesFile)
+	text, err := os.ReadFile(rf)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	rules, err := publish.ParseRules(text)
+	if err != nil {
+		return err
+	}
+	m := publish.NewMatcher(rules.Public.Never)
+	var add []string
+	for _, p := range paths {
+		q := p
+		if fi, err := os.Stat(filepath.Join(l.top, filepath.FromSlash(p))); err == nil && fi.IsDir() {
+			q += "/"
+		}
+		if !m.Private(q) && !m.Private(p) {
+			add = append(add, "/"+q)
+		}
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	out, err := addNever(string(text), add)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(rf, []byte(out), 0o644)
+}
+
+// addNever adds patterns to the never = [...] list of a rules file's text,
+// keeping the rest of it as it was.
+func addNever(text string, add []string) (string, error) {
+	var lines strings.Builder
+	for _, a := range add {
+		fmt.Fprintf(&lines, "  %q,\n", a)
+	}
+	loc := regexp.MustCompile(`(?m)^[ \t]*never[ \t]*=[ \t]*\[`).FindStringIndex(text)
+	if loc == nil {
+		if text == "" {
+			text = "# ProjectVault: public rules. This file is never public.\n"
+		}
+		if !regexp.MustCompile(`(?m)^\[public\][ \t]*$`).MatchString(text) {
+			if !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			return text + "[public]\nnever = [\n" + lines.String() + "]\n", nil
+		}
+		i := regexp.MustCompile(`(?m)^\[public\][ \t]*$`).FindStringIndex(text)[1]
+		return text[:i] + "\nnever = [\n" + lines.String() + "]" + text[i:], nil
+	}
+	// Find the closing bracket, skipping quoted strings and comments, and
+	// the last thing in the list before it.
+	i, depth, last := loc[1], 1, loc[1]-1
+	for ; i < len(text) && depth > 0; i++ {
+		switch c := text[i]; c {
+		case '"', '\'':
+			for i++; i < len(text) && text[i] != c; i++ {
+				if c == '"' && text[i] == '\\' {
+					i++
+				}
+			}
+			last = i
+		case '#':
+			for i+1 < len(text) && text[i+1] != '\n' {
+				i++
+			}
+		case '[':
+			depth++
+			last = i
+		case ']':
+			depth--
+			if depth > 0 {
+				last = i
+			}
+		case ' ', '\t', '\n', '\r':
+		default:
+			last = i
+		}
+	}
+	if depth != 0 {
+		return "", errors.New("the never list in " + publish.RulesFile + " isn't closed")
+	}
+	end := i - 1 // the closing ]
+	comma := ""
+	if text[last] != '[' && text[last] != ',' {
+		comma = ","
+	}
+	middle := strings.TrimRight(text[last+1:end], " \t")
+	if !strings.HasSuffix(middle, "\n") {
+		middle += "\n"
+	}
+	out := text[:last+1] + comma + middle + lines.String() + text[end:]
+	if _, err := publish.ParseRules([]byte(out)); err != nil {
+		return "", fmt.Errorf("adding the rules would break %s: %w", publish.RulesFile, err)
+	}
+	return out, nil
 }
 
 // emptyFolder deletes everything inside dir, hidden files included, and

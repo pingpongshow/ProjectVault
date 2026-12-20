@@ -774,3 +774,113 @@ func TestReturnKeepsFolderWithNestedRepo(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// Files git ignores would go with the folder: return --empty (and plain
+// return) hands them back as private files, with never-public rules; build
+// output goes with the folder.
+func TestReturnEmptyKeepsIgnoredFiles(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+	write(t, res.Dir, ".gitignore", "*.log\nsecret.md\nnotes/\n.env\nnode_modules/\n")
+	write(t, res.Dir, "secret.md", "private\n")
+	write(t, res.Dir, "notes/a.md", "note\n")
+	write(t, res.Dir, ".env", "TOKEN=x\n")
+	write(t, res.Dir, "debug.log", "build\n")
+	write(t, res.Dir, "node_modules/x/i.js", "junk\n")
+	r, err := c.ReturnWith("", ReturnOptions{Empty: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Emptied || strings.Join(r.Private, ",") != ".env,notes,secret.md" {
+		t.Fatalf("%+v", r)
+	}
+	if read(t, srvDir, "secret.md") != "private\n" || read(t, srvDir, "notes/a.md") != "note\n" || read(t, srvDir, ".env") != "TOKEN=x\n" {
+		t.Fatal("ignored files not on the server")
+	}
+	if exists(filepath.Join(srvDir, "debug.log")) || exists(filepath.Join(srvDir, "node_modules")) {
+		t.Fatal("build output handed back")
+	}
+	// .env is never public by default; the others got rules.
+	rules := read(t, srvDir, ".projectvault.toml")
+	if !strings.Contains(rules, `"/secret.md"`) || !strings.Contains(rules, `"/notes/"`) || strings.Contains(rules, ".env") {
+		t.Fatal(rules)
+	}
+}
+
+func TestReturnKeepsIgnoredFilesWithRules(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	write(t, srvDir, ".projectvault.toml", "# rules\n[public]\ngithub = \"\"\nnever = [\n  \"/PLAN.md\", # the plan\n]\n")
+	write(t, srvDir, ".gitignore", "*.log\nPLAN.md\nmine.txt\n")
+	if _, err := e.v.SaveVersion("demo", "Rules"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+	write(t, res.Dir, "PLAN.md", "plan\n")
+	write(t, res.Dir, "mine.txt", "mine\n")
+	r, err := c.Return("", false)
+	if err != nil || !r.Removed {
+		t.Fatal(r, err)
+	}
+	if read(t, srvDir, "PLAN.md") != "plan\n" || read(t, srvDir, "mine.txt") != "mine\n" {
+		t.Fatal("not handed back")
+	}
+	want := "# rules\n[public]\ngithub = \"\"\nnever = [\n  \"/PLAN.md\", # the plan\n  \"/mine.txt\",\n]\n"
+	if got := read(t, srvDir, ".projectvault.toml"); got != want {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestReturnRefusesIgnoredFilesItCantHandBack(t *testing.T) {
+	e := newEnv(t)
+	srvDir := e.project(t, "demo")
+	c, _ := e.computer(t, "MacBook")
+	res := checkout(t, c, "demo")
+	write(t, res.Dir, ".gitignore", "*.log\ndata/\nrepos/\n")
+	write(t, res.Dir, "data/big.bin", "")
+	if err := os.Truncate(filepath.Join(res.Dir, "data/big.bin"), MaxPrivate+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, empty := range []bool{true, false} {
+		_, err := c.ReturnWith("", ReturnOptions{Empty: empty})
+		if ExitCode(err) != ExitRefused || !strings.Contains(err.Error(), "data") {
+			t.Fatal(err)
+		}
+	}
+	os.RemoveAll(filepath.Join(res.Dir, "data"))
+	nested := filepath.Join(res.Dir, "repos", "lib")
+	write(t, nested, "lib.go", "package lib\n")
+	gitIn(t, nested, "init", "-q")
+	if _, err := c.ReturnWith("", ReturnOptions{Empty: true}); ExitCode(err) != ExitRefused || !strings.Contains(err.Error(), "repos") {
+		t.Fatal(err)
+	}
+	// Nothing was handed back or deleted.
+	if exists(filepath.Join(srvDir, ".gitignore")) && strings.Contains(read(t, srvDir, ".gitignore"), "data/") {
+		t.Fatal("handed back anyway")
+	}
+	if !exists(filepath.Join(nested, "lib.go")) || checkoutState(e, res.Checkout) != "open" {
+		t.Fatal("changed")
+	}
+	// --keep hands back what git tracks and leaves the rest in place.
+	r, err := c.ReturnWith("", ReturnOptions{Keep: true})
+	if err != nil || len(r.Private) != 0 || !exists(filepath.Join(nested, "lib.go")) {
+		t.Fatal(r, err)
+	}
+}
+
+func TestAddNever(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", "# ProjectVault: public rules. This file is never public.\n[public]\nnever = [\n  \"/x\",\n]\n"},
+		{"[public]\nbranch = \"main\"\n", "[public]\nnever = [\n  \"/x\",\n]\nbranch = \"main\"\n"},
+		{"[public]\nnever = []\n", "[public]\nnever = [\n  \"/x\",\n]\n"},
+		{"[public]\nnever = [\"/a]b\", \"/c\"]\n", "[public]\nnever = [\"/a]b\", \"/c\",\n  \"/x\",\n]\n"},
+	} {
+		got, err := addNever(tc.in, []string{"/x"})
+		if err != nil || got != tc.want {
+			t.Errorf("%q: got %q, %v", tc.in, got, err)
+		}
+	}
+}

@@ -47,6 +47,7 @@ projectvault status
 projectvault sync                         # take the server's changes in
 projectvault return [-m msg] [--keep|--empty]  # hand the work back; the local copy is removed
                                           # --keep leaves it; --empty deletes what's inside and keeps the folder
+                                          # ignored files (not build output) go back as private files first
 projectvault end <name>                   # a checkout whose folder was deleted: its work stays on the server
 projectvault publish [name] [--dry-run]
 projectvault publish [name] --line-up-again   # start the public history over from the project as it is now
