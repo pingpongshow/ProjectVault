@@ -415,30 +415,15 @@ func (s *Server) rulesPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// ---- checks and backup, under Settings
+// ---- checks, under Settings
 
-func (s *Server) checksPost(w http.ResponseWriter, r *http.Request, what string) {
-	switch what {
-	case "backup":
-		dir := strings.TrimSpace(r.FormValue("dir"))
-		if dir != "" && !path.IsAbs(dir) {
-			back(w, r, "/settings#checks", "The backup folder must be a full path inside the container, such as /backup.")
-			return
-		}
-		_ = s.Store.Update(func(st *store.State) error { st.Backup.Dir = dir; return nil })
-		if dir == "" {
-			back(w, r, "/settings#checks", "Backups turned off.")
-			return
-		}
-		back(w, r, "/settings#checks", "Backup folder saved. The copy is made with the daily checks, or now with Run now.")
-	case "run":
-		if Running() {
-			back(w, r, "/settings#checks", "The checks are running already.")
-			return
-		}
-		go s.RunChecks(context.Background())
-		back(w, r, "/settings#checks", "Started. Sizes, checks, GitHub state and the backup update as each project is done; reload to see.")
+func (s *Server) checksPost(w http.ResponseWriter, r *http.Request) {
+	if Running() {
+		back(w, r, "/settings#checks", "The checks are running already.")
+		return
 	}
+	go s.RunChecks(context.Background())
+	back(w, r, "/settings#checks", "Started. Sizes, checks and GitHub state update as each project is done; reload to see.")
 }
 
 type healthRow struct {
@@ -459,4 +444,3 @@ func sizeShort(n int64) string {
 	}
 	return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
 }
-

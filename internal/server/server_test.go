@@ -324,20 +324,12 @@ func TestUIAuthAndPages(t *testing.T) {
 		t.Fatalf("bad rules: %s", b)
 	}
 
-	// Checks and backup.
-	bdir := t.TempDir()
-	post("/settings/backup", url.Values{"dir": {bdir}}, "")
+	// Daily checks.
 	e.srv.RunChecks(context.Background())
 	if m := e.srv.Store.MetaOf("demo"); !m.Health.OK || m.Size == 0 {
 		t.Fatalf("checks: %+v", m)
 	}
-	if out, err := e.git(filepath.Join(bdir, "projects", "demo.git"), "log", "--format=%s", "-1", "main"); err != nil || !strings.Contains(out, "Readme") {
-		t.Fatal("backup:", out, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(bdir, "projectvault.json")); len(b) == 0 || strings.Contains(string(b), "sessions\": {\n    \"") {
-		t.Fatal("state copy")
-	}
-	get("/settings", 200, "projects copied")
+	get("/settings", 200, "All whole.")
 	get("/", 200, "KB")
 
 	if resp := post("/p/nope/comments", url.Values{"text": {"x"}}, ""); resp.StatusCode != 404 {

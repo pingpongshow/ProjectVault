@@ -19,16 +19,10 @@
   </tbody></table>
 </section>
 <section class="box" id="checks">
-  <h2>Checks and backup</h2>
-  <p class="muted">Every day (and soon after the server starts) ProjectVault measures each project, checks that its history is whole, asks GitHub about its public repository, then copies everything to the backup folder.</p>
+  <h2>Daily checks</h2>
+  <p class="muted">Every day (and soon after the server starts) ProjectVault measures each project, checks that its history is whole and asks GitHub about its public repository. Backups are left to the server itself.</p>
   <p>{{if .Running}}<b>Running now.</b> {{end}}{{if .Checked}}{{.Checked}} project(s) checked, {{size .Size}} in all. {{if .Health}}<span class="bad">{{len .Health}} with a problem:</span>{{else}}<span class="good">All whole.</span>{{end}}{{else}}Not run yet.{{end}}</p>
   {{if .Health}}<ul>{{range .Health}}<li><a href="/p/{{esc .Name}}">{{.Name}}</a>: {{.Meta.Health.Msg}} <span class="muted small">({{ago .Meta.Health.At}})</span></li>{{end}}</ul>{{end}}
-  <form method="post" action="/settings/backup" class="row">
-    <label>Backup folder <input name="dir" value="{{.Backup.Dir}}" placeholder="/backup" size="30"></label>
-    <button>Save</button>
-  </form>
-  <p class="muted small">A folder inside the container: map one in the container's settings (for example a share on another disk to <code>/backup</code>). Each project is kept there as a bare git repository that only ever gains (a branch deleted here stays there), with a copy of the server's settings without the GitHub token. Unsaved edits on the server aren't in the history, so they aren't copied. Empty turns backups off.</p>
-  {{if .Backup.Dir}}<p>Last backup: {{if zero .Backup.Last.At}}<span class="muted">not yet</span>{{else}}{{ago .Backup.Last.At}}: {{if .Backup.Last.OK}}<span class="good">{{.Backup.Last.Msg}}</span>{{else}}<span class="bad">{{.Backup.Last.Msg}}</span>{{end}}{{end}}</p>{{end}}
   <form method="post" action="/settings/run"><button class="quiet" {{if .Running}}disabled{{end}}>Run now</button></form>
 </section>
 <section class="box" id="github">

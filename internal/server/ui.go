@@ -1129,7 +1129,6 @@ func (s *Server) workPage(w http.ResponseWriter, r *http.Request) {
 // ---- settings
 
 type settingsData struct {
-	Backup   store.Backup
 	Running  bool
 	Health   []healthRow // projects whose last check found a problem
 	Checked  int         // projects checked at least once
@@ -1153,7 +1152,6 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Words = strings.Join(st.PrivateWords, "\n")
 		d.HasToken = st.GitHubToken != ""
-		d.Backup = st.Backup
 		for n, m := range st.Projects {
 			if m.Health.At.IsZero() {
 				continue
@@ -1172,8 +1170,8 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("what") {
-	case "backup", "run":
-		s.checksPost(w, r, r.PathValue("what"))
+	case "run":
+		s.checksPost(w, r)
 	case "approve":
 		if err := s.ApproveDevice(r.FormValue("code")); err != nil {
 			back(w, r, "/settings", err.Error())

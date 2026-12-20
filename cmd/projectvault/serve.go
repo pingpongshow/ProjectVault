@@ -90,7 +90,7 @@ func serve(args []string) int {
 		return publish.Publish(r, project, opts(dry))
 	}
 
-	// Sizes, integrity checks, GitHub state and the backup: soon after the
+	// Sizes, integrity checks and GitHub state: soon after the
 	// start, then every day.
 	go srv.Maintain(context.Background(), 2*time.Minute)
 

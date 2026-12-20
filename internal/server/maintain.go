@@ -3,12 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -21,7 +19,8 @@ import (
 )
 
 // The daily job: each project's size, an integrity check of its history,
-// what GitHub says about its public repository; then the backup copy.
+// what GitHub says about its public repository. (Backups are the server's
+// job: ArkNAS backs up ProjectVault's data folder.)
 
 // GitHubAPI is GitHub's API address (tests point it elsewhere).
 var GitHubAPI = "https://api.github.com"
@@ -63,7 +62,6 @@ func (s *Server) RunChecks(ctx context.Context) {
 		}
 		s.CheckProject(ctx, n)
 	}
-	s.Backup(ctx, names)
 }
 
 // CheckProject measures one project, checks its history and asks GitHub.
@@ -175,80 +173,4 @@ func (s *Server) askGitHub(ctx context.Context, r gitx.Repo) *store.GitHub {
 		g.Err = fmt.Sprintf("GitHub answered %d", resp.StatusCode)
 	}
 	return g
-}
-
-// Backup copies every project's history into the backup folder, as bare
-// repositories that only ever gain: a branch deleted here stays there. The
-// state file goes too, without the GitHub token and the sign-in sessions.
-// Unsaved edits on the server are not in the history and are not copied.
-func (s *Server) Backup(ctx context.Context, names []string) {
-	var dir string
-	s.Store.View(func(st *store.State) { dir = st.Backup.Dir })
-	if dir == "" {
-		return
-	}
-	res := store.Check{At: time.Now().UTC(), OK: true}
-	var bad []string
-	err := func() error {
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			return fmt.Errorf("the backup folder %s isn't there (is it mounted in the container?)", dir)
-		}
-		pd := filepath.Join(dir, "projects")
-		if err := os.MkdirAll(pd, 0o775); err != nil {
-			return err
-		}
-		for _, n := range names {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			r, err := s.V.Repo(n)
-			if err != nil {
-				continue
-			}
-			if err := backupOne(ctx, r, filepath.Join(pd, n+".git")); err != nil {
-				bad = append(bad, n+": "+firstLine(err.Error()))
-			}
-		}
-		b, err := s.Store.Snapshot()
-		if err != nil {
-			return err
-		}
-		tmp := filepath.Join(dir, ".projectvault.json.tmp")
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return err
-		}
-		return os.Rename(tmp, filepath.Join(dir, "projectvault.json"))
-	}()
-	switch {
-	case err != nil:
-		res.OK, res.Msg = false, err.Error()
-	case len(bad) > 0:
-		res.OK, res.Msg = false, fmt.Sprintf("%d of %d not copied: %s", len(bad), len(names), strings.Join(bad, "; "))
-	default:
-		res.Msg = fmt.Sprintf("%d projects copied", len(names))
-	}
-	_ = s.Store.Update(func(st *store.State) error { st.Backup.Last = res; return nil })
-}
-
-func backupOne(ctx context.Context, r gitx.Repo, to string) error {
-	b := gitx.Repo{Dir: to}
-	if _, err := os.Stat(filepath.Join(to, "HEAD")); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(to, 0o775); err != nil {
-			return err
-		}
-		if _, err := b.Run(nil, "init", "-q", "--bare"); err != nil {
-			return err
-		}
-	}
-	cctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
-	defer cancel()
-	_, err := b.RunCtx(cctx, nil, "fetch", "-q", "--no-prune", "--no-write-fetch-head", r.Dir,
-		"+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", "+refs/projectvault/*:refs/projectvault/*")
-	if err != nil {
-		return err
-	}
-	if h := vault.Branch(r); h != "" {
-		_, _ = b.Run(nil, "symbolic-ref", "HEAD", "refs/heads/"+h)
-	}
-	return nil
 }

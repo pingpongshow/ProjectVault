@@ -73,20 +73,17 @@ does the storing, and ProjectVault is a thin layer on top.
   added, changed and removed, the new commits, the whole diff) before you press
   Publish.
 - **Settings:** the devices signed in, the GitHub token, your private words, the
-  password, and the daily checks and backup.
+  password, and the daily checks.
 
 Comments, descriptions and statuses are kept in the server's state file, not in
 the projects' history, so they never go public.
 
-## Daily checks and backup
+## Daily checks
 
 Every day, and soon after it starts, the server measures each project, checks that
-its history is whole (`git fsck`), asks GitHub about its public repository, and
-copies everything to a backup folder if one is set under Settings. The backup
-keeps each project as a bare git repository that only ever gains (a branch
-deleted on the server stays in the backup), plus a copy of the server's settings
-without the GitHub token. Map a folder on another disk into the container, for
-example as `/backup`, and enter that path. **Run now** runs it at once.
+its history is whole (`git fsck`) and asks GitHub about its public repository.
+**Run now** under Settings runs them at once. Backups are not ProjectVault's job:
+back up its data folder (`/data` in the container) with the server's own backups.
 
 ## Run it
 

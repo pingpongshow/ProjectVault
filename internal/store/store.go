@@ -81,7 +81,6 @@ type State struct {
 	// Projects holds what the server knows about each project besides its
 	// history: description, status, size, health, GitHub state.
 	Projects map[string]*Meta `json:"projects,omitempty"`
-	Backup   Backup           `json:"backup"`
 }
 
 // Project statuses. "" reads as active.
@@ -124,12 +123,6 @@ type GitHub struct {
 	Err     string    `json:"err,omitempty"`
 }
 
-// Backup is where the projects are copied, and how the last copy went.
-type Backup struct {
-	Dir  string `json:"dir,omitempty"`
-	Last Check  `json:"last"`
-}
-
 // StatusOf reads a status, "" as active.
 func (m *Meta) StatusOf() string {
 	if m == nil || m.Status == "" {
@@ -146,20 +139,6 @@ func ValidStatus(s string) bool {
 		}
 	}
 	return false
-}
-
-// Snapshot is the state file's text for a backup: without the GitHub token
-// and the sign-in sessions.
-func (s *Store) Snapshot() ([]byte, error) {
-	var b []byte
-	var err error
-	s.View(func(st *State) {
-		cp := *st
-		cp.GitHubToken = ""
-		cp.Sessions = map[string]time.Time{}
-		b, err = json.MarshalIndent(&cp, "", "  ")
-	})
-	return b, err
 }
 
 // MetaOf returns a copy of project's record (an empty one if there is none).
