@@ -1,23 +1,92 @@
 # ProjectVault
 
-Keeps your software projects on your own server, with their whole history, private
-files included, and publishes a filtered copy to GitHub.
+ProjectVault keeps all your software projects in one place on your own server, each
+with its complete git history, including the files you would never put on GitHub.
+It then publishes a filtered copy of each project to GitHub, with those private
+files left out of every public commit.
 
-- **One app.** A web page, git over HTTP and publishing, on one port. git does the
-  storing; ProjectVault is a thin layer on top. No forge: no pull requests,
-  issues, CI or user accounts.
-- **Plain folders.** Each project is a normal git working tree in
-  `/data/projects/<name>`. Plans, notes and private tools are committed too, so
-  they have history.
-- **Three ways to work:** edit the folder over a network share; check a project out
-  to a computer with `projectvault` and put it back; or use plain git.
-- **Publishing that leaves things out.** Per-project rules name the paths that
-  never go public. The same history always gives the same public commits, so
-  GitHub only ever gets fast-forward pushes. A check before each push looks for
-  keys, tokens, addresses, emails and your own private words.
-- **Comments.** Notes about a project, written on its page in the web UI and
-  shown there and in the project list. They are kept in the server's state file,
-  not in the project's history, so they never go public.
+## What it is for
+
+It's for one person (or a small household) with many projects spread over
+computers, folders and GitHub, who wants:
+
+- **One place that has everything.** Project folders end up on a desktop, on a
+  second computer, in a zip, half on GitHub. Plans, notes, test data, scratch
+  scripts and API experiments never get committed because they shouldn't be
+  public, so they have no history and no backup. ProjectVault brings each project
+  in once, with its history, uncommitted work and ignored files, and from then on
+  everything is versioned on your server.
+- **Private files with history, public repositories without them.** You commit
+  `PLAN.md`, `notes/` or `private/` like any other file. Per-project rules name
+  what never goes public, and ProjectVault builds the public history from the
+  private one with those paths removed. A check before every push looks for keys,
+  tokens, addresses, emails and words you name as private.
+- **Easy movement between computers.** Check a project out to any computer, work
+  on it (with Claude Code, an editor, Xcode, …) and hand it back. Several
+  computers may have it out at once; each return is merged on the server.
+- **A view of all your projects.** A web page lists every project with its status,
+  description, size, last change, GitHub state and your own comments, and shows
+  each one's README, files, history and what would go public.
+
+It is not a forge: there are no pull requests, issues, CI or user accounts. git
+does the storing, and ProjectVault is a thin layer on top.
+
+## How it works
+
+- **One app on one port.** The server is a single program in a container: a web
+  page, git over HTTP and publishing. Each project is a normal git working tree in
+  `/data/projects/<name>`, so you can read it without ProjectVault.
+- **Three ways to work:** check a project out to a computer with `projectvault`
+  and put it back; edit the folder over a network share and save a version on the
+  web page; or use plain git.
+- **Nothing handed back is lost.** Work comes back under refs of its own and
+  moves `main` only through a return; nothing pushed is ever deleted or
+  replaced. If a return clashes with other changes, it is kept and marked as a
+  conflict to sort out.
+- **The server's copy is kept byte for byte.** Line endings are never rewritten,
+  and nothing is committed unless you save a version or a return needs it.
+- **Publishing gives the same result every time.** The same private history
+  always gives the same public commits, so GitHub only ever gets fast-forward
+  pushes, and only what passes the check.
+
+## The web page
+
+- **Projects:** every project with its status (active, paused, idea or archived),
+  description, last change, size, GitHub state (public or private repository, in
+  step or how many commits are waiting) and your newest comment. Filter as you
+  type, sort by any column, and show or hide archived projects. Archiving only
+  takes a project off the list; nothing is deleted.
+- **Search** across project names, descriptions, comments, file names and file
+  text.
+- **Overview** of each project: the README rendered, comments (add, edit, pin one
+  to the top; links work), description and status, and facts: commits, files,
+  private files, size, unsaved edits, checkouts, whether its history is whole, and
+  GitHub state.
+- **Files:** browse any commit, with Markdown rendered, images shown, code
+  highlighted, and a list of only the private files.
+- **History:** the whole project's, or one file's or folder's. Each commit shows
+  its files with lines added and removed, and the coloured diff.
+- **Changes:** edits made on the server through the share, saved as a version
+  when you choose.
+- **Public:** the rules, with a live view of which files each rule matches as you
+  type. A dry run shows exactly what a publish would change on GitHub (files
+  added, changed and removed, the new commits, the whole diff) before you press
+  Publish.
+- **Settings:** the devices signed in, the GitHub token, your private words, the
+  password, and the daily checks and backup.
+
+Comments, descriptions and statuses are kept in the server's state file, not in
+the projects' history, so they never go public.
+
+## Daily checks and backup
+
+Every day, and soon after it starts, the server measures each project, checks that
+its history is whole (`git fsck`), asks GitHub about its public repository, and
+copies everything to a backup folder if one is set under Settings. The backup
+keeps each project as a bare git repository that only ever gains (a branch
+deleted on the server stays in the backup), plus a copy of the server's settings
+without the GitHub token. Map a folder on another disk into the container, for
+example as `/backup`, and enter that path. **Run now** runs it at once.
 
 ## Run it
 
@@ -47,9 +116,10 @@ by the app at `/download/`). Its commands are for people, scripts and Claude Cod
 projectvault login http://server:7700     # approve the code under Settings, Devices
 projectvault list
 projectvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set otherwise; an empty folder is filled in place
-projectvault status
-projectvault sync                         # take the server's changes in
-projectvault return [-m msg] [--keep|--empty]  # hand the work back; the local copy is removed
+projectvault checkout <name> --lean       # leave files over 20 MB on the server (they stay as they are)
+projectvault status [name]                # in the checkout you're in, or the one named
+projectvault sync [name]                  # take the server's changes in
+projectvault return [name] [-m msg] [--keep|--empty]  # hand the work back; the local copy is removed
                                           # --keep leaves it; --empty deletes what's inside and keeps the folder
                                           # ignored files (not build output) go back as private files first
 projectvault end <name>                   # a checkout whose folder was deleted: its work stays on the server
@@ -63,8 +133,10 @@ projectvault tray [--login on|off]        # the menu-bar / tray app
 projectvault serve                        # the server
 ```
 
-Every command takes `--json`. Exit codes: 0 done, 1 error, 2 refused (a conflict,
-the check found something).
+Every command takes `--json`. Exit codes: 0 done; 1 error (the message says what
+failed and, where it can, what to do); 2 refused: nothing was changed or lost, and
+the message says what to do first (a conflict to fix, a question to answer, a check
+finding to allow).
 
 Several computers may have a project at once. Each return is merged on the
 server. If the same lines changed, the return is refused, the work is kept on the
@@ -91,8 +163,13 @@ never public; build output (`node_modules`, `build`, `.DS_Store`, …) is left o
 Large files and nested repositories need a choice: asked at the terminal, or
 given with `--unsure private|leave`. A git repository inside what goes in, at
 any depth, goes in as plain files, with its history beside them as a private
-`.git.bundle` (`git clone .git.bundle` gets it back). `--dry-run` shows all this and sends nothing;
-`--each <folder>` imports every folder and zip in a folder.
+`.git.bundle` (`git clone .git.bundle` gets it back); its files go in byte for
+byte, whatever its own `.gitattributes` says. A shallow clone gets the rest of its
+history from its origin first (in the copy). The GitHub address is taken from
+`origin` and shown; `--github ''` leaves it out, `--github <url>` sets another.
+If an import fails after it made the project on the server, the empty project is
+removed again. `--dry-run` shows all this and sends nothing; `--each <folder>`
+imports every folder and zip in a folder.
 
 ## Public rules
 

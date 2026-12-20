@@ -28,6 +28,8 @@ expire after 15 minutes. Poll every 2 s.
 | `GET /api/projects` | `[Project]` |
 | `GET /api/projects/{name}` | `Project` · 404 `not_found` |
 | `POST /api/projects` `{"name":"x"}` | `201` · 409 `exists` · 400 `bad_name` |
+| `DELETE /api/projects/{name}?empty=1` | `200 {"removed":"x"}` only for a project with nothing in it (no commits, files or checkouts): a failed import takes back the project it made · 409 `not_empty` |
+| `GET /api/projects/{name}/large?min=BYTES` | `{"paths":[…],"bytes":N}`: files at the head from that size up, for `checkout --lean` |
 
 ```json
 Project = {
@@ -51,7 +53,7 @@ Checkout = {
 |---|---|
 | `POST /api/projects/{name}/checkouts` `{"folder":"/abs/path"}` | `201 {"checkout":Checkout,"others":[Checkout],"git_url":"/git/geoboom","ref":"refs/projectvault/checkouts/<id>"}` |
 | `GET /api/checkouts/{id}` | `Checkout` plus `"ref"`, `"server_ahead"` (commits on the server's main that this checkout's base lacks), `"server_edits"` (uncommitted server paths), `"others"` (other open checkouts) |
-| `POST /api/checkouts/{id}/return` | `200 {"state":"returned","head":"<sha>","merged":bool}` · `409 {"state":"conflict","head":"<server main>","conflicts":["paths"]}` (no `code` field) · 409 `returned` · 400 `nothing_handed` · 404 |
+| `POST /api/checkouts/{id}/return` | `200 {"state":"returned","head":"<sha>","merged":bool}` · `409 {"state":"conflict","head":"<server main>","conflicts":["paths"]}` (no `code` field) · 409 `returned` · 409 `server_edits` (an edit on the server landed in a file the return changes while it was taken in; save it under Changes and return again) · 400 `nothing_handed` · 404 |
 | `POST /api/checkouts/{id}/end` | `200 {"state":"ended","branch":"returned/…"}` — closes it without merging. Work it handed back that isn't in the project yet is kept as that branch (`branch` is empty if there was none) · 409 `returned` |
 
 Starting a checkout saves the server's uncommitted edits as a commit first; `base`
