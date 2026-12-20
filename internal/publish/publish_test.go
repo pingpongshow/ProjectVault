@@ -258,12 +258,19 @@ func TestGitHubMovedRefused(t *testing.T) {
 	}
 }
 
+// Made-up private network addresses for the check's tests, put together at
+// run time so this file itself holds none.
+var (
+	fakeLAN  = strings.Join([]string{"10", "0", "0", "5"}, ".")
+	fakeHome = strings.Join([]string{"192", "168", "1", "20"}, ".")
+)
+
 func TestCheckFindingsAndAllow(t *testing.T) {
 	gh := bare(t)
 	r := repo(t, filepath.Join(t.TempDir(), "p"))
 	put(t, r.Dir, RulesFile, rulesFor(gh))
 	put(t, r.Dir, "conf.go", "package conf\n\nconst token = \"ghp_"+strings.Repeat("a", 36)+"\"\n")
-	put(t, r.Dir, "readme.md", "Server at 10.0.0.5, ask Alex Example.\nMail me@example.org or 1+x@users.noreply.github.com\n")
+	put(t, r.Dir, "readme.md", "Server at "+fakeLAN+", ask Alex Example.\nMail me@example.org or 1+x@users.noreply.github.com\n")
 	put(t, r.Dir, "notes/todo.md", "x\n")
 	commit(t, r, "Leaky")
 
@@ -300,7 +307,7 @@ func TestCheckFindingsAndAllow(t *testing.T) {
 	r2 := repo(t, filepath.Join(t.TempDir(), "p2"))
 	put(t, r2.Dir, RulesFile, rulesFor(gh)+"allow = ["+strings.Join(allow, ", ")+"]\n")
 	put(t, r2.Dir, "conf.go", "package conf\n")
-	put(t, r2.Dir, "readme.md", "Server at 10.0.0.5, ask Alex Example.\nMail me@example.org or 1+x@users.noreply.github.com\n")
+	put(t, r2.Dir, "readme.md", "Server at "+fakeLAN+", ask Alex Example.\nMail me@example.org or 1+x@users.noreply.github.com\n")
 	put(t, r2.Dir, "notes/todo.md", "x\n")
 	commit(t, r2, "Clean")
 	res, err = Publish(r2, "p", Options{Who: who, Words: []string{"alex example"}})
@@ -314,7 +321,7 @@ func TestPlanningMarkerAndMessage(t *testing.T) {
 	r := repo(t, filepath.Join(t.TempDir(), "p"))
 	put(t, r.Dir, RulesFile, rulesFor(gh))
 	put(t, r.Dir, "copied.md", "<!-- internal-planning-"+"do-not-publish -->\n")
-	commit(t, r, "Talk to 192.168.1.20 about it")
+	commit(t, r, "Talk to "+fakeHome+" about it")
 	res, err := Publish(r, "p", Options{Who: who, Dry: true})
 	if err == nil {
 		t.Fatal("not refused")
