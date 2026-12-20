@@ -70,6 +70,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/projects/{name}/lineup-again", s.device(s.apiLineUpAgain))
 	m.HandleFunc("POST /api/projects/{name}/import", s.device(s.apiImport))
 	m.HandleFunc("DELETE /api/projects/{name}", s.device(s.apiRemoveEmpty))
+	m.HandleFunc("GET /api/projects/{name}/large", s.device(s.apiLarge))
 	m.HandleFunc("GET /api/checkouts/{id}", s.device(s.apiCheckoutGet))
 	m.HandleFunc("POST /api/checkouts/{id}/return", s.device(s.apiReturn))
 	m.HandleFunc("POST /api/checkouts/{id}/end", s.device(s.apiEnd))
@@ -462,6 +463,43 @@ type projectInfo struct {
 	Checkouts []store.Checkout `json:"checkouts"`
 }
 
+// apiLarge lists the files at the head of a project from a size up, for a
+// lean checkout.
+func (s *Server) apiLarge(w http.ResponseWriter, r *http.Request, d *store.Device) {
+	repo, err := s.V.Repo(r.PathValue("name"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	min, _ := strconv.ParseInt(r.URL.Query().Get("min"), 10, 64)
+	if min <= 0 {
+		min = 20 << 20
+	}
+	out := struct {
+		Paths []string `json:"paths"`
+		Bytes int64    `json:"bytes"`
+	}{Paths: []string{}}
+	if head, _ := repo.Head(); head != "" {
+		b, err := repo.Run(nil, "ls-tree", "-r", "-l", "-z", head)
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		for _, ln := range strings.Split(string(b), "\x00") {
+			meta, p, ok := strings.Cut(ln, "\t")
+			f := strings.Fields(meta)
+			if !ok || len(f) < 4 || f[1] != "blob" {
+				continue
+			}
+			if n, _ := strconv.ParseInt(f[3], 10, 64); n >= min {
+				out.Paths = append(out.Paths, p)
+				out.Bytes += n
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // apiRemoveEmpty takes back a project with nothing in it (a failed import's).
 func (s *Server) apiRemoveEmpty(w http.ResponseWriter, r *http.Request, d *store.Device) {
 	if r.URL.Query().Get("empty") != "1" {
@@ -650,7 +688,7 @@ func (s *Server) apiPublish(w http.ResponseWriter, r *http.Request, d *store.Dev
 		fail(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	res, err := s.Publish(r.PathValue("name"), in.DryRun)
+	res, err := s.publish(r.PathValue("name"), in.DryRun)
 	if err != nil {
 		var pe interface{ Refused() bool }
 		if errors.As(err, &pe) && pe.Refused() {
@@ -661,6 +699,15 @@ func (s *Server) apiPublish(w http.ResponseWriter, r *http.Request, d *store.Dev
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// publish runs a publish and notes when one pushed.
+func (s *Server) publish(name string, dry bool) (any, error) {
+	res, err := s.Publish(name, dry)
+	if pr, ok := res.(*publish.Result); ok && err == nil && pr.Pushed {
+		_ = s.Store.EditMeta(name, func(m *store.Meta) { m.PublishedAt = time.Now().UTC() })
+	}
+	return res, err
 }
 
 func (s *Server) apiEnd(w http.ResponseWriter, r *http.Request, d *store.Device) {

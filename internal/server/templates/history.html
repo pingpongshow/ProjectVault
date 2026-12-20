@@ -1,11 +1,13 @@
 {{define "body"}}
 {{with .Data}}
+{{if .Path}}<p class="row"><b>History of <code>{{.Path}}</code></b> <a href="/p/{{esc $.Project}}/history?ref={{.Ref}}">Whole project</a> <a href="/p/{{esc $.Project}}/files/{{esc .Ref}}/{{.Path}}">Show it</a></p>{{end}}
 <form class="row" method="get">
+  {{if .Path}}<input type="hidden" name="path" value="{{.Path}}">{{end}}
   <select name="ref">{{range .Refs}}<option {{if eq . $.Data.Ref}}selected{{end}}>{{.}}</option>{{end}}</select>
-  <label class="check"><input type="checkbox" name="all" value="1" {{if not .First}}checked{{end}}> Include merged-in commits</label>
+  {{if not .Path}}<label class="check"><input type="checkbox" name="all" value="1" {{if not .First}}checked{{end}}> Include merged-in commits</label>{{end}}
   <button>Show</button>
 </form>
-{{if not .Entries}}<p class="muted">No history yet.</p>{{end}}
+{{if not .Entries}}<p class="muted">No history{{if .Path}} for this path{{end}}.</p>{{end}}
 <table class="list">
 <tbody>
 {{range .Entries}}
@@ -18,6 +20,6 @@
 {{end}}
 </tbody>
 </table>
-{{if .Next}}<p><a href="?ref={{.Ref}}&skip={{.Next}}{{if not .First}}&all=1{{end}}">Older →</a></p>{{end}}
+{{if .Next}}<p><a href="?ref={{.Ref}}&skip={{.Next}}{{if not .First}}&all=1{{end}}{{if .Path}}&path={{.Path}}{{end}}">Older →</a></p>{{end}}
 {{end}}
 {{end}}

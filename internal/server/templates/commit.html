@@ -6,7 +6,12 @@
 {{if .Parents}} · parents <code>{{.Parents}}</code>{{end}}</p>
 <p><a href="/p/{{esc $.Project}}/files/{{.Sha}}/">Files at this commit</a></p>
 </section>
-<pre class="diff">{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>
+{{if .Files}}
+<table class="list diffstat"><tbody>
+{{range .Files}}<tr><td><a href="#f{{.Anchor}}">{{.Path}}</a></td><td class="num add-n">{{if ne .Add "-"}}+{{.Add}}{{end}}</td><td class="num del-n">{{if ne .Del "-"}}−{{.Del}}{{else}}binary{{end}}</td></tr>{{end}}
+</tbody></table>
+{{end}}
+<pre class="diff">{{range .Lines}}<span class="{{.Class}}"{{if .Anchor}} id="{{.Anchor}}"{{end}}>{{.Text}}</span>
 {{end}}</pre>
 {{if .Cut}}<p class="muted">The rest is too long to show.</p>{{end}}
 {{end}}

@@ -1,0 +1,31 @@
+{{define "body"}}
+{{with .Data}}
+<h1>Search</h1>
+<form method="get" action="/search" class="row">
+  <input type="search" name="q" value="{{.Q}}" size="40" autofocus placeholder="Project names, descriptions, comments, file names and text">
+  <button>Search</button>
+</form>
+{{if .Q}}
+  {{if lt (len .Q) 2}}<p class="muted">Type at least two characters.</p>
+  {{else if not .Hits}}<p class="muted">Nothing found for “{{.Q}}”.</p>
+  {{else}}
+  <p class="muted">{{len .Hits}} found{{if .Cut}} (the first ones; make the search narrower to see others){{end}}. File text is searched at each project's newest commit; binary files are skipped.</p>
+  <table class="list"><tbody>
+  {{range .Hits}}
+  <tr>
+    <td class="nowrap"><a href="/p/{{esc .Project}}"><b>{{.Project}}</b></a></td>
+    <td class="nowrap"><span class="chip">{{.Kind}}</span></td>
+    <td>
+      {{if eq .Kind "name"}}<span class="muted">project name</span>
+      {{else if eq .Kind "comment"}}<a href="/p/{{esc .Project}}#comments">{{clip 160 .Text}}</a>
+      {{else if eq .Kind "description"}}{{.Text}}
+      {{else if eq .Kind "file"}}<a href="/p/{{esc .Project}}/files/HEAD/{{.Path}}"><code>{{.Path}}</code></a>
+      {{else}}<a href="/p/{{esc .Project}}/files/HEAD/{{.Path}}"><code>{{.Path}}:{{.Line}}</code></a><div class="muted small"><code>{{.Text}}</code></div>{{end}}
+    </td>
+  </tr>
+  {{end}}
+  </tbody></table>
+  {{end}}
+{{end}}
+{{end}}
+{{end}}

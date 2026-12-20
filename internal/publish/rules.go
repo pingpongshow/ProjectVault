@@ -178,3 +178,23 @@ func (m *Matcher) Private(path string) bool {
 	}
 	return false
 }
+
+// RuleHits lists the paths one rule matches (a "!" rule: the paths it would
+// make public again), for showing what a rule does before it is saved.
+func RuleHits(rule string, paths []string) (hits []string, negated, valid bool) {
+	pat, ok := compile(rule)
+	if !ok {
+		return nil, false, false
+	}
+	pat.neg = false
+	m := &Matcher{pats: []pattern{pat}}
+	for _, p := range paths {
+		if p == RulesFile || p == AllowFile {
+			continue
+		}
+		if m.Private(p) {
+			hits = append(hits, p)
+		}
+	}
+	return hits, strings.HasPrefix(strings.TrimSpace(rule), "!"), true
+}

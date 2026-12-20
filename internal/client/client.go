@@ -162,6 +162,8 @@ type Meta struct {
 	Checkout string `json:"checkout"`
 	Ref      string `json:"ref"`
 	Branch   string `json:"branch"`
+	// Lean lists files left on the server by checkout --lean.
+	Lean []string `json:"lean,omitempty"`
 }
 
 const metaFile = "projectvault.json"
@@ -432,10 +434,42 @@ type CheckoutResult struct {
 	Dir      string     `json:"dir"`
 	Ref      string     `json:"ref"`
 	Others   []Checkout `json:"others"`
+	Lean     []string   `json:"lean,omitempty"` // files left on the server
 }
 
 // Checkout takes a copy of a project into dir (default: the checkout folder).
 func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
+	return c.CheckoutWith(name, dir, CheckoutOptions{})
+}
+
+// CheckoutOptions change how a checkout is made.
+type CheckoutOptions struct {
+	// Lean leaves files over LeanSize on the server: they aren't downloaded
+	// or written to the folder, and returns and syncs leave them alone.
+	Lean bool
+}
+
+// LeanSize is the size from which checkout --lean leaves a file out.
+var LeanSize int64 = 20 << 20
+
+// sparseEscape makes a path a literal sparse-checkout (gitignore) pattern.
+func sparseEscape(p string) string {
+	var b strings.Builder
+	for _, r := range p {
+		if strings.ContainsRune(`\*?[!#`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	s := b.String()
+	if strings.HasSuffix(s, " ") {
+		s = strings.TrimSuffix(s, " ") + "\\ "
+	}
+	return s
+}
+
+// CheckoutWith checks a project out with options.
+func (c *Client) CheckoutWith(name, dir string, o CheckoutOptions) (*CheckoutResult, error) {
 	server, tok, err := c.auth("")
 	if err != nil {
 		return nil, err
@@ -495,8 +529,46 @@ func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
 		// git clone wants a truly empty folder.
 		_ = os.Remove(filepath.Join(dir, ".DS_Store"))
 	}
+	var lean []string
+	var leanBytes int64
+	if o.Lean {
+		var lg struct {
+			Paths []string `json:"paths"`
+			Bytes int64    `json:"bytes"`
+		}
+		if err := c.do(server, tok, "GET", fmt.Sprintf("/api/projects/%s/large?min=%d", url.PathEscape(name), LeanSize), nil, &lg); err != nil {
+			_ = c.do(server, tok, "POST", "/api/checkouts/"+url.PathEscape(co.ID)+"/end", nil, nil)
+			return nil, fmt.Errorf("the server couldn't list the large files (is it up to date?): %w", err)
+		}
+		lean, leanBytes = lg.Paths, lg.Bytes
+	}
 	g := gitRun{dir: filepath.Dir(dir), token: tok}
-	if _, err := g.run("clone", "-q", "--origin", "origin", gitURL, dir); err != nil {
+	cloneArgs := []string{"clone", "-q", "--origin", "origin"}
+	if o.Lean {
+		cloneArgs = append(cloneArgs, fmt.Sprintf("--filter=blob:limit=%d", LeanSize), "--no-checkout")
+	}
+	_, err = g.run(append(cloneArgs, gitURL, dir)...)
+	if err == nil && o.Lean {
+		lg := gitRun{dir: dir, token: tok}
+		gd, gerr := lg.line("rev-parse", "--absolute-git-dir")
+		err = gerr
+		if err == nil {
+			var pat strings.Builder
+			pat.WriteString("/*\n")
+			for _, p := range lean {
+				pat.WriteString("!/" + sparseEscape(p) + "\n")
+			}
+			_ = os.MkdirAll(filepath.Join(gd, "info"), 0o755)
+			err = os.WriteFile(filepath.Join(gd, "info", "sparse-checkout"), []byte(pat.String()), 0o644)
+		}
+		if err == nil {
+			_, err = lg.run("config", "core.sparseCheckout", "true")
+		}
+		if h, _ := lg.line("rev-parse", "-q", "--verify", "HEAD"); err == nil && h != "" {
+			_, err = lg.run("checkout", "-q", "HEAD")
+		}
+	}
+	if err != nil {
 		if !existed {
 			_ = os.RemoveAll(dir)
 		}
@@ -518,19 +590,24 @@ func (c *Client) Checkout(name, dir string) (*CheckoutResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	meta := Meta{Server: server, Project: name, Checkout: co.ID, Ref: st.Ref, Branch: branch}
+	meta := Meta{Server: server, Project: name, Checkout: co.ID, Ref: st.Ref, Branch: branch, Lean: lean}
 	b, _ := json.MarshalIndent(meta, "", "  ")
 	if err := os.WriteFile(filepath.Join(gitDir, metaFile), append(b, '\n'), 0o644); err != nil {
 		return nil, err
 	}
 	c.say("Checked out %s to %s.", name, tilde(dir))
+	if len(lean) > 0 {
+		c.say("Left on the server (lean): %d file(s) over %d MB, %d MB in all. They aren't in the folder; returns and syncs leave them as they are.", len(lean), LeanSize>>20, leanBytes>>20)
+	} else if o.Lean {
+		c.say("Nothing over %d MB to leave out: this is a full copy.", LeanSize>>20)
+	}
 	if len(st.Others) > 0 {
 		c.say("Also out on: %s.", c.others(st.Others))
 	}
 	if st.Others == nil {
 		st.Others = []Checkout{}
 	}
-	return &CheckoutResult{Project: name, Checkout: co.ID, Dir: dir, Ref: st.Ref, Others: st.Others}, nil
+	return &CheckoutResult{Project: name, Checkout: co.ID, Dir: dir, Ref: st.Ref, Others: st.Others, Lean: lean}, nil
 }
 
 // ---- status

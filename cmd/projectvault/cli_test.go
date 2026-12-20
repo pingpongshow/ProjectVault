@@ -26,7 +26,7 @@ func TestReturnKeepEmptyIsAnError(t *testing.T) {
 	}
 	out.Reset()
 	run([]string{"--help"}, &out, &errb)
-	if !strings.Contains(out.String(), "return [-m msg] [--keep|--empty]") {
+	if !strings.Contains(out.String(), "return [name] [-m msg] [--keep|--empty]") {
 		t.Fatal(out.String())
 	}
 }

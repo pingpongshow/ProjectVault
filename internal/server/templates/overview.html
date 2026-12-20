@@ -1,0 +1,78 @@
+{{define "body"}}
+{{with .Data}}
+<div class="overview">
+<div class="main-col">
+  {{if .Meta.Description}}<p class="lede">{{.Meta.Description}}</p>{{end}}
+  <section class="box comments" id="comments">
+    <h2>Comments</h2>
+    <form method="post" action="/p/{{esc $.Project}}/comments">
+      <textarea name="text" rows="3" maxlength="10000" placeholder="Write a comment about this project" required></textarea>
+      <p class="row"><button>Add comment</button> <span class="muted small">Kept on the server only; never published. Web addresses become links.</span></p>
+    </form>
+    {{range .Comments}}
+    <div class="comment{{if .Pinned}} pinned{{end}}" id="c-{{.ID}}">
+      <div class="comment-head">
+        <span class="muted" title="{{stamp .At}}">{{if .Pinned}}📌 Pinned · {{end}}{{ago .At}}{{if not (zero .Edited)}} · edited {{ago .Edited}}{{end}}</span>
+        <span class="row tight">
+          <button type="button" class="link" data-edit="c-{{.ID}}">Edit</button>
+          <form method="post" action="/p/{{esc $.Project}}/comments/{{esc .ID}}/{{if .Pinned}}unpin{{else}}pin{{end}}"><button class="link">{{if .Pinned}}Unpin{{else}}Pin{{end}}</button></form>
+          <form method="post" action="/p/{{esc $.Project}}/comments/{{esc .ID}}/delete" data-confirm="Delete this comment? It can't be brought back."><button class="link">Delete</button></form>
+        </span>
+      </div>
+      <div class="comment-text">{{linkify .Text}}</div>
+      <form method="post" action="/p/{{esc $.Project}}/comments/{{esc .ID}}/edit" class="comment-edit" hidden>
+        <textarea name="text" rows="4" maxlength="10000" required>{{.Text}}</textarea>
+        <p class="row"><button>Save</button> <button type="button" class="quiet" data-edit="c-{{.ID}}">Cancel</button></p>
+      </form>
+    </div>
+    {{else}}<p class="muted small">No comments yet.</p>
+    {{end}}
+  </section>
+  {{if or .Readme .ReadmeText}}
+  <section class="box readme">
+    <h2><a href="/p/{{esc $.Project}}/files/{{esc .Branch}}/{{.ReadmeName}}">{{.ReadmeName}}</a></h2>
+    {{if .Readme}}<div class="markdown">{{.Readme}}</div>{{else}}<pre class="message">{{.ReadmeText}}</pre>{{end}}
+  </section>
+  {{else if .Head}}<p class="muted">No README. <a href="/p/{{esc $.Project}}/files">Browse the files</a>.</p>
+  {{else}}<p class="muted">No commits yet. Check it out with <code>projectvault checkout {{$.Project}}</code>, or put files in its folder on the share and save a version under Changes.</p>{{end}}
+</div>
+
+<aside class="side-col">
+  <section class="box">
+    <h2>About</h2>
+    <form method="post" action="/p/{{esc $.Project}}/info" class="stack">
+      <label>Description <input name="description" maxlength="500" value="{{.Meta.Description}}" placeholder="What it is, in a line"></label>
+      <label>Status <select name="status">{{range .Statuses}}<option value="{{.}}" {{if eq . $.Data.Status}}selected{{end}}>{{title .}}</option>{{end}}</select></label>
+      <button>Save</button>
+    </form>
+    <p class="muted small">Archived projects are kept whole; they're only left out of the project list unless you show them.</p>
+  </section>
+  <section class="box facts">
+    <h2>Facts</h2>
+    <dl>
+      <dt>Last change</dt><dd>{{if .LastTime}}{{unix .LastTime}}<div class="muted small">{{.LastLine}}</div>{{else}}none{{end}}</dd>
+      <dt>Commits</dt><dd><a href="/p/{{esc $.Project}}/history">{{.Commits}}</a> on <code>{{.Branch}}</code>{{if gt .Branches 1}} · {{.Branches}} branches{{end}}</dd>
+      <dt>Files</dt><dd><a href="/p/{{esc $.Project}}/files">{{.Files}}</a>{{if .Private}} · <a href="/p/{{esc $.Project}}/files?private=1">{{.Private}} private</a>{{end}}</dd>
+      <dt>Size</dt><dd>{{if .Meta.Size}}{{size .Meta.Size}} <span class="muted small">(history included, {{ago .Meta.SizeAt}})</span>{{else}}<span class="muted">not measured yet</span>{{end}}</dd>
+      <dt>On the server</dt><dd>{{if .Changed}}<a class="warn" href="/p/{{esc $.Project}}/changes">{{.Changed}} unsaved edit(s)</a>{{else}}no unsaved edits{{end}}</dd>
+      <dt>Checked out</dt><dd>{{range $i, $c := .Checkouts}}{{if $i}}, {{end}}{{$c.Device}}{{if eq $c.State "conflict"}} <a class="bad" href="/p/{{esc $.Project}}/checkouts">(conflict)</a>{{end}}{{else}}nowhere{{end}}</dd>
+      <dt>Integrity</dt><dd>{{if zero .Meta.Health.At}}<span class="muted">not checked yet</span>{{else if .Meta.Health.OK}}<span class="good">whole</span> <span class="muted small">{{ago .Meta.Health.At}}</span>{{else}}<span class="bad">problem: {{.Meta.Health.Msg}}</span>{{end}}
+        <form method="post" action="/p/{{esc $.Project}}/check" class="inline"><button class="link small">Check now</button></form></dd>
+    </dl>
+  </section>
+  <section class="box">
+    <h2>GitHub</h2>
+    {{with .GitHub}}{{if .URL}}
+      <p><a href="{{.URL}}">{{.URL}}</a></p>
+      <p>{{template "ghbadge" .}}</p>
+      <p class="muted small">{{if .Found}}{{if .Private}}A private repository{{else}}A public repository{{end}} (checked {{ago .CheckedAt}}).{{else if .Err}}GitHub: {{.Err}}.{{else}}Not asked yet: the daily check asks GitHub.{{end}}
+      {{if .Published}}Last published {{ago .PublishedAt}}.{{end}}</p>
+      <p><a href="/p/{{esc $.Project}}/public">Publish…</a></p>
+    {{else}}<p class="muted">Not linked to GitHub. Set <code>github</code> on the <a href="/p/{{esc $.Project}}/public">Public</a> page to publish it.</p>{{end}}{{end}}
+  </section>
+</aside>
+</div>
+{{end}}
+{{end}}
+
+{{define "ghbadge"}}{{if .URL}}<a class="chip {{if .Unpublished}}warn{{else if .Published}}good{{end}}" href="{{.URL}}">{{if .Found}}{{if .Private}}private{{else}}public{{end}}{{else}}GitHub{{end}} · {{if not .Published}}not published{{else if .Unpublished}}{{.Unpublished}} commit(s) to publish{{else}}in step{{end}}</a>{{end}}{{end}}

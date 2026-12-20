@@ -441,13 +441,17 @@ func TestStatusShowsServerEdits(t *testing.T) {
 	if st.NotHandedBack != 1 || len(st.Uncommitted) != 0 {
 		t.Fatalf("%+v", st)
 	}
-	// Returning merges the server's edits and the local work.
+	// Returning takes in the local work; the server's unsaved edit in another
+	// file stays there, unsaved (nothing commits it by itself).
 	r, err := c.Return("", false)
-	if err != nil || r.State != "returned" || !r.Merged || !r.Removed {
+	if err != nil || r.State != "returned" || r.Merged || !r.Removed {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if read(t, srvDir, "local.txt") != "x\n" || read(t, srvDir, "server-note.md") != "from the share\n" {
 		t.Fatal("lost something")
+	}
+	if ch, _ := serverRepo(e, "demo").Changed(); !slices.Equal(ch, []string{"server-note.md"}) {
+		t.Fatal("server edits:", ch)
 	}
 }
 
@@ -908,5 +912,36 @@ func TestByName(t *testing.T) {
 	}
 	if read(t, filepath.Join(e.v.Root, "demo"), "a.txt") != "named\n" || exists(res.Dir) {
 		t.Fatal("not returned by name")
+	}
+}
+
+// checkout --lean leaves large files on the server; work on the rest is
+// returned as usual and the large files stay as they are.
+func TestLeanCheckout(t *testing.T) {
+	e := newEnv(t)
+	srv := e.project(t, "demo")
+	big := strings.Repeat("x", 3000)
+	write(t, srv, "data/big file#1.bin", big)
+	if _, err := e.v.SaveVersion("demo", "big"); err != nil {
+		t.Fatal(err)
+	}
+	old := LeanSize
+	LeanSize = 1000
+	defer func() { LeanSize = old }()
+	c, out := e.computer(t, "mac")
+	res, err := c.CheckoutWith("demo", "", CheckoutOptions{Lean: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Lean) != 1 || exists(filepath.Join(res.Dir, "data", "big file#1.bin")) || !exists(filepath.Join(res.Dir, "a.txt")) {
+		t.Fatalf("%+v\n%s", res, out)
+	}
+	write(t, res.Dir, "a.txt", "lean\n")
+	c.Dir = res.Dir
+	if _, err := c.ReturnWith("lean work", ReturnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, srv, "a.txt") != "lean\n" || read(t, srv, "data/big file#1.bin") != big {
+		t.Fatal("lean return lost something")
 	}
 }

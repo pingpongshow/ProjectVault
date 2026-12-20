@@ -1,23 +1,46 @@
 {{define "body"}}
+{{with .Data}}
 <h1>Projects</h1>
-{{if not .Data}}<p class="muted">No projects yet. Bring one in with <code>projectvault import &lt;folder or zip&gt;</code>, or start an empty one below.</p>{{end}}
-{{if .Data}}
-<table class="list">
-<thead><tr><th>Name</th><th>Last change</th><th>Comments</th><th>State</th></tr></thead>
+{{if not .Total}}<p class="muted">No projects yet. Bring one in with <code>projectvault import &lt;folder or zip&gt;</code>, or start an empty one below.</p>{{else}}
+<div class="row toolbar">
+  <input type="search" id="filter" placeholder="Filter this list" aria-label="Filter this list" autofocus>
+  <nav class="filters">
+    <a href="/" {{if eq .Show ""}}class="on"{{end}}>Not archived</a>
+    {{range .Statuses}}<a href="/?status={{.}}" {{if eq $.Data.Show .}}class="on"{{end}}>{{title .}} <span class="muted">{{index $.Data.Counts .}}</span></a>{{end}}
+    <a href="/?status=all" {{if eq .Show "all"}}class="on"{{end}}>All <span class="muted">{{.Total}}</span></a>
+  </nav>
+</div>
+{{if not .Rows}}<p class="muted">No projects with this status.</p>{{else}}
+<table class="list sortable" id="projects">
+<thead><tr>
+  <th data-sort="text">Name</th>
+  <th data-sort="text">Status</th>
+  <th data-sort="num">Last change</th>
+  <th data-sort="num" class="num">Size</th>
+  <th data-sort="text">GitHub</th>
+  <th>Comments</th>
+  <th>State</th>
+</tr></thead>
 <tbody>
-{{range .Data}}
-<tr>
-  <td><a href="/p/{{esc .Name}}"><b>{{.Name}}</b></a></td>
-  <td>{{if .Last}}{{unix .Last}} <span class="muted">· {{.LastLine}}</span>{{else}}<span class="muted">empty</span>{{end}}</td>
-  <td class="comment-cell">{{if .Latest}}<a class="comment-latest" href="/p/{{esc .Name}}#comments" title="{{stamp .Latest.At}}">{{clip 90 .Latest.Text}}</a>{{if .More}} <span class="muted">+{{.More}} more</span>{{end}}{{else}}<a class="muted" href="/p/{{esc .Name}}#comments">Add a comment</a>{{end}}</td>
-  <td class="chips">
-    {{range .Checkouts}}{{if eq .State "conflict"}}<a class="chip bad" href="/p/{{esc .Project}}/checkouts">Conflict · {{.Device}}</a>{{else}}<span class="chip">Checked out · {{.Device}}</span>{{end}}{{end}}
-    {{if .Changed}}<a class="chip warn" href="/p/{{esc .Name}}/changes">{{.Changed}} changed on server</a>{{end}}
-  </td>
+{{range .Rows}}
+<tr data-search="{{.Name}} {{.Meta.Description}} {{.Status}}{{if .Latest}} {{.Latest.Text}}{{end}}">
+  <td data-v="{{.Name}}"><a href="/p/{{esc .Name}}"><b>{{.Name}}</b></a>{{if .Meta.Description}}<div class="muted small">{{.Meta.Description}}</div>{{end}}</td>
+  <td data-v="{{.Status}}"><span class="chip status-{{.Status}}">{{.Status}}</span></td>
+  <td data-v="{{.Last}}" class="nowrap">{{if .Last}}{{unix .Last}}<div class="muted small clip" title="{{.LastLine}}">{{.LastLine}}</div>{{else}}<span class="muted">empty</span>{{end}}</td>
+  <td data-v="{{.Meta.Size}}" class="num nowrap">{{size .Meta.Size}}</td>
+  <td data-v="{{if .GitHub.URL}}{{if .GitHub.Unpublished}}1{{else}}2{{end}}{{else}}3{{end}}">{{template "ghbadge" .GitHub}}</td>
+  <td class="comment-cell">{{if .Latest}}<a class="comment-latest" href="/p/{{esc .Name}}#comments" title="{{stamp .Latest.At}}">{{if .Latest.Pinned}}📌 {{end}}{{clip 90 .Latest.Text}}</a>{{if .More}} <span class="muted">+{{.More}} more</span>{{end}}{{else}}<a class="muted" href="/p/{{esc .Name}}#comments">Add a comment</a>{{end}}</td>
+  <td><div class="chips">
+    {{range .Checkouts}}{{if eq .State "conflict"}}<a class="chip bad" href="/p/{{esc .Project}}/checkouts">Conflict · {{.Device}}</a>{{else}}<span class="chip">Out · {{.Device}}</span>{{end}}{{end}}
+    {{if .Changed}}<a class="chip warn" href="/p/{{esc .Name}}/changes">{{.Changed}} unsaved on server</a>{{end}}
+    {{if and (not (zero .Meta.Health.At)) (not .Meta.Health.OK)}}<a class="chip bad" href="/p/{{esc .Name}}" title="{{.Meta.Health.Msg}}">Check failed</a>{{end}}
+  </div></td>
 </tr>
 {{end}}
 </tbody>
 </table>
+<p class="muted small" id="filter-none" hidden>Nothing in this list matches.</p>
+{{end}}
 {{end}}
 <details class="box">
 <summary>New empty project</summary>
@@ -28,3 +51,6 @@
 <p class="muted">To bring in an existing project with its history and private files, use <code>projectvault import</code> on the computer that has it.</p>
 </details>
 {{end}}
+{{end}}
+
+{{define "ghbadge"}}{{if .URL}}<a class="chip {{if .Unpublished}}warn{{else if .Published}}good{{end}}" href="{{.URL}}" title="{{.URL}}{{if .Err}} · {{.Err}}{{end}}">{{if .Found}}{{if .Private}}private{{else}}public{{end}}{{else}}GitHub{{end}} · {{if not .Published}}not published{{else if .Unpublished}}{{.Unpublished}} to publish{{else}}in step{{end}}</a>{{else}}<span class="muted small">not linked</span>{{end}}{{end}}

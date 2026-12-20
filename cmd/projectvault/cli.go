@@ -86,6 +86,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var again *bool
 	var never []string
 	var github *string
+	var lean *bool
 	switch cmd {
 	case "login":
 		name = fs.String("name", "", "name of this computer")
@@ -104,8 +105,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		each = fs.Bool("each", false, "import every folder and .zip inside the folder given")
 		fs.Var((*listFlag)(&never), "never", "a never-public rule (gitignore pattern); may be repeated")
 		github = fs.String("github", "", "the public GitHub repository, if the history doesn't name it")
+	case "checkout":
+		lean = fs.Bool("lean", false, "leave files over 20 MB on the server")
 	case "end":
-	case "list", "checkout", "checkouts", "status", "sync", "open", "config":
+	case "list", "checkouts", "status", "sync", "open", "config":
 	default:
 		fmt.Fprintf(stderr, "projectvault: unknown command %q\n\n%s", cmd, usage)
 		return client.ExitError
@@ -150,7 +153,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "checkouts":
 		res, err = c.Checkouts()
 	case "checkout":
-		res, err = c.Checkout(arg(0), arg(1))
+		res, err = c.CheckoutWith(arg(0), arg(1), client.CheckoutOptions{Lean: *lean})
 	case "status", "sync", "return":
 		cc := c
 		if arg(0) != "" {

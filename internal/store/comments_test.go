@@ -51,3 +51,42 @@ func TestComments(t *testing.T) {
 		}
 	})
 }
+
+func TestCommentEditPinAndMeta(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "s.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.AddComment("p", "first")
+	b, _ := s.AddComment("p", "second")
+	if err := s.EditComment("p", a.ID, "first, edited"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditComment("p", a.ID, "  "); err != ErrEmptyComment {
+		t.Fatal(err)
+	}
+	if err := s.PinComment("p", a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	cs := s.Comments("p")
+	if cs[0].ID != a.ID || !cs[0].Pinned || cs[0].Edited.IsZero() || cs[1].ID != b.ID {
+		t.Fatalf("%+v", cs)
+	}
+	_ = s.PinComment("p", b.ID, true)
+	if cs = s.Comments("p"); cs[0].ID != b.ID || cs[1].Pinned {
+		t.Fatalf("only one pinned: %+v", cs)
+	}
+	if err := s.SetInfo("p", "  A   radio\n tool ", Paused); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetInfo("p", "", "gone"); err == nil {
+		t.Fatal("bad status taken")
+	}
+	s2, _ := Open(s.path)
+	if m := s2.MetaOf("p"); m.Description != "A radio tool" || m.StatusOf() != Paused {
+		t.Fatalf("%+v", m)
+	}
+	if m := s2.MetaOf("other"); m.StatusOf() != Active {
+		t.Fatal("default status")
+	}
+}

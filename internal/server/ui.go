@@ -52,10 +52,14 @@ var funcs = template.FuncMap{
 		}
 		return string(r)
 	},
-	"stamp": func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
-	"unix":  func(t int64) string { return ago(time.Unix(t, 0)) },
-	"join":  strings.Join,
-	"esc":   url.PathEscape,
+	"stamp":   func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
+	"linkify": linkify,
+	"size":    sizeShort,
+	"title":   func(s string) string { return strings.ToUpper(s[:1]) + s[1:] },
+	"zero":    func(t time.Time) bool { return t.IsZero() },
+	"unix":    func(t int64) string { return ago(time.Unix(t, 0)) },
+	"join":    strings.Join,
+	"esc":     url.PathEscape,
 	"crumbs": func(p string) [][2]string {
 		var out [][2]string
 		if p == "" {
@@ -222,11 +226,17 @@ func (s *Server) uiRoutes() {
 	m.HandleFunc("POST /new", s.owner(s.newProject))
 	m.HandleFunc("GET /settings", s.owner(s.settingsPage))
 	m.HandleFunc("POST /settings/{what}", s.owner(s.settingsPost))
-	m.HandleFunc("GET /p/{name}", s.owner(s.filesPage))
+	m.HandleFunc("GET /search", s.owner(s.searchPage))
+	m.HandleFunc("GET /p/{name}", s.owner(s.overviewPage))
+	m.HandleFunc("POST /p/{name}/info", s.owner(s.infoPost))
+	m.HandleFunc("POST /p/{name}/check", s.owner(s.checkNow))
+	m.HandleFunc("GET /p/{name}/files", s.owner(s.filesPage))
 	m.HandleFunc("GET /p/{name}/files/{rev}/{path...}", s.owner(s.filesPage))
 	m.HandleFunc("GET /p/{name}/raw/{rev}/{path...}", s.owner(s.rawFile))
+	m.HandleFunc("GET /p/{name}/img/{rev}/{path...}", s.owner(s.imageFile))
 	m.HandleFunc("POST /p/{name}/comments", s.owner(s.addComment))
-	m.HandleFunc("POST /p/{name}/comments/{id}/delete", s.owner(s.deleteComment))
+	m.HandleFunc("POST /p/{name}/comments/{id}/{what}", s.owner(s.commentPost))
+	m.HandleFunc("POST /p/{name}/public/preview", s.owner(s.rulesPreview))
 	m.HandleFunc("GET /p/{name}/history", s.owner(s.historyPage))
 	m.HandleFunc("GET /p/{name}/commit/{rev}", s.owner(s.commitPage))
 	m.HandleFunc("GET /p/{name}/changes", s.owner(s.changesPage))
@@ -323,6 +333,9 @@ func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
 // ---- projects
 
 type projectRow struct {
+	Meta      store.Meta
+	Status    string
+	GitHub    ghState
 	Name      string
 	Last      int64
 	LastLine  string
@@ -333,15 +346,38 @@ type projectRow struct {
 	More      int            // how many older comments there are
 }
 
+type projectsData struct {
+	Rows     []projectRow
+	Show     string         // status shown; "" all but archived, "all" all
+	Counts   map[string]int // projects by status
+	Statuses []string
+	Total    int
+}
+
 func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
 	names, err := s.V.Names()
+	show := r.URL.Query().Get("status")
+	if show != "all" && !store.ValidStatus(show) {
+		show = ""
+	}
+	d := projectsData{Show: show, Counts: map[string]int{}, Statuses: store.Statuses}
 	var rows []projectRow
 	for _, n := range names {
+		meta := s.Store.MetaOf(n)
+		status := meta.StatusOf()
+		d.Counts[status]++
+		d.Total++
+		if (show == "" && status == store.Archived) || (show != "" && show != "all" && show != status) {
+			continue
+		}
 		st, err := s.V.ProjectStatus(n)
 		if err != nil {
 			continue
 		}
-		row := projectRow{Name: n, Last: st.LastTime, LastLine: st.LastLine, Changed: len(st.Changed), Checkouts: s.openCheckouts(n)}
+		row := projectRow{Meta: meta, Status: status, Name: n, Last: st.LastTime, LastLine: st.LastLine, Changed: len(st.Changed), Checkouts: s.openCheckouts(n)}
+		if repo, err := s.V.Repo(n); err == nil {
+			row.GitHub = s.githubState(repo, meta)
+		}
 		if cs := s.Store.Comments(n); len(cs) > 0 {
 			row.Latest, row.More = &cs[0], len(cs)-1
 		}
@@ -352,7 +388,8 @@ func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
-	p := page{Title: "Projects", Data: rows, Flash: r.URL.Query().Get("flash")}
+	d.Rows = rows
+	p := page{Title: "Projects", Data: d, Flash: r.URL.Query().Get("flash")}
 	if err != nil {
 		p.Error = err.Error()
 	}
@@ -383,18 +420,6 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
-	_, name, ok := s.repoOr404(w, r)
-	if !ok {
-		return
-	}
-	if err := s.Store.DeleteComment(name, r.PathValue("id")); err != nil {
-		back(w, r, "/p/"+url.PathEscape(name), err.Error())
-		return
-	}
-	http.Redirect(w, r, "/p/"+url.PathEscape(name)+"#comments", http.StatusSeeOther)
-}
-
 // ---- files
 
 type entry struct {
@@ -405,21 +430,25 @@ type entry struct {
 
 type filesData struct {
 	Rev, Path string
-	// Top is the project's top folder, where its comments are shown.
-	Top      bool
-	Comments []store.Comment
-	Head     bool
-	Entries  []entry
-	File     *fileView
-	Empty    bool
+	Head      bool
+	Private   bool     // only the private files
+	PrivateN  int      // how many private files there are
+	All       []string // the private files, with Private
+	Entries   []entry
+	File      *fileView
+	Empty     bool
 }
 
 type fileView struct {
-	Size    int64
-	Text    string
-	Binary  bool
-	TooBig  bool
-	Private bool
+	Size     int64
+	Text     string
+	Code     template.HTML // highlighted, numbered
+	Markdown template.HTML
+	Source   bool // show a Markdown file's text
+	Image    bool
+	Binary   bool
+	TooBig   bool
+	Private  bool
 }
 
 func (s *Server) repoOr404(w http.ResponseWriter, r *http.Request) (gitx.Repo, string, bool) {
@@ -445,11 +474,8 @@ func (s *Server) filesPage(w http.ResponseWriter, r *http.Request) {
 	if rev == "" {
 		rev = vault.Branch(repo)
 	}
-	data := filesData{Rev: rev, Path: p, Head: rev == vault.Branch(repo), Top: p == ""}
-	if data.Top {
-		data.Comments = s.Store.Comments(name)
-	}
-	pg := page{Title: name, Project: name, Tab: "files", Data: &data, Flash: r.URL.Query().Get("flash")}
+	data := filesData{Rev: rev, Path: p, Head: rev == vault.Branch(repo), Private: r.URL.Query().Get("private") != ""}
+	pg := page{Title: name + " · Files", Project: name, Tab: "files", Data: &data, Flash: r.URL.Query().Get("flash")}
 	if !validRev(rev) || strings.Contains(p, "..") {
 		http.NotFound(w, r)
 		return
@@ -462,6 +488,20 @@ func (s *Server) filesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	m, _ := publish.MatcherAt(repo, commit)
 	isPrivate := func(p string) bool { return m != nil && m.Private(p) }
+	if out, err := repo.Run(nil, "ls-tree", "-r", "-z", "--name-only", commit); err == nil {
+		for _, f := range strings.Split(string(out), "\x00") {
+			if f != "" && isPrivate(f) {
+				data.PrivateN++
+				if data.Private {
+					data.All = append(data.All, f)
+				}
+			}
+		}
+	}
+	if data.Private {
+		s.render(w, "files", pg)
+		return
+	}
 	obj := commit + ":" + p
 	typ, err := repo.Line("cat-file", "-t", obj)
 	if err != nil {
@@ -472,14 +512,23 @@ func (s *Server) filesPage(w http.ResponseWriter, r *http.Request) {
 		size, _ := repo.Line("cat-file", "-s", obj)
 		fv := &fileView{Private: isPrivate(p)}
 		fv.Size, _ = strconv.ParseInt(size, 10, 64)
-		if fv.Size > 1<<20 {
+		switch {
+		case imageType(p) != "":
+			fv.Image = true
+		case fv.Size > 1<<20:
 			fv.TooBig = true
-		} else {
+		default:
 			b, _ := repo.Run(nil, "cat-file", "blob", obj)
 			if bytes.IndexByte(b[:min(len(b), 8000)], 0) >= 0 {
 				fv.Binary = true
 			} else {
 				fv.Text = string(b)
+				fv.Source = r.URL.Query().Get("source") != ""
+				if isMarkdown(p) && !fv.Source {
+					fv.Markdown = renderMarkdown(name, rev, p, b)
+				} else {
+					fv.Code = highlight(p, fv.Text)
+				}
 			}
 		}
 		data.File = fv
@@ -542,6 +591,7 @@ type logEntry struct {
 }
 
 type historyData struct {
+	Path    string // one file's or folder's history
 	Entries []logEntry
 	First   bool
 	Next    int
@@ -574,13 +624,23 @@ func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
 	if ref == "" || !validRev(ref) {
 		ref = vault.Branch(repo)
 	}
-	d := historyData{First: q.Get("all") == "", Ref: ref}
+	d := historyData{First: q.Get("all") == "", Ref: ref, Path: strings.Trim(q.Get("path"), "/")}
+	if strings.Contains(d.Path, "..") {
+		d.Path = ""
+	}
 	if h, _ := repo.Resolve(ref); h != "" {
 		args := []string{"-n", "100", "--skip=" + strconv.Itoa(skip)}
-		if d.First {
+		if d.First && d.Path == "" {
 			args = append(args, "--first-parent")
 		}
-		d.Entries = readLog(repo, append(args, h)...)
+		args = append(args, h)
+		if d.Path != "" {
+			if t, _ := repo.Line("cat-file", "-t", h+":"+d.Path); t == "blob" {
+				args = append(args, "--follow")
+			}
+			args = append(args, "--", d.Path)
+		}
+		d.Entries = readLog(repo, args...)
 	}
 	if len(d.Entries) == 100 {
 		d.Next = skip + 100
@@ -592,6 +652,7 @@ func (s *Server) historyPage(w http.ResponseWriter, r *http.Request) {
 
 type diffLine struct {
 	Class, Text string
+	Anchor      string // the start of a file's part
 }
 
 type commitData struct {
@@ -599,6 +660,33 @@ type commitData struct {
 	Time                                 int64
 	Lines                                []diffLine
 	Cut                                  bool
+	Files                                []fileStat
+}
+
+type fileStat struct {
+	Path     string
+	Add, Del string // "-" for binary
+	Anchor   int
+}
+
+// numstat reads git's -z --numstat: "add\tdel\tpath\0" or, for a rename,
+// "add\tdel\t\0old\0new\0".
+func numstat(b []byte) []fileStat {
+	var out []fileStat
+	parts := strings.Split(string(b), "\x00")
+	for i := 0; i < len(parts); i++ {
+		f := strings.SplitN(strings.TrimLeft(parts[i], "\n"), "\t", 3)
+		if len(f) < 3 {
+			continue
+		}
+		p := f[2]
+		if p == "" && i+2 < len(parts) {
+			p = parts[i+1] + " → " + parts[i+2]
+			i += 2
+		}
+		out = append(out, fileStat{Path: p, Add: f[0], Del: f[1], Anchor: len(out)})
+	}
+	return out
 }
 
 func diffLines(b []byte) ([]diffLine, bool) {
@@ -608,6 +696,7 @@ func diffLines(b []byte) ([]diffLine, bool) {
 		b, cut = b[:limit], true
 	}
 	var out []diffLine
+	n := 0
 	for _, l := range strings.Split(string(b), "\n") {
 		c := ""
 		switch {
@@ -622,7 +711,12 @@ func diffLines(b []byte) ([]diffLine, bool) {
 		case strings.HasPrefix(l, "-"):
 			c = "del"
 		}
-		out = append(out, diffLine{c, l})
+		dl := diffLine{Class: c, Text: l}
+		if c == "file" {
+			dl.Anchor = fmt.Sprintf("f%d", n)
+			n++
+		}
+		out = append(out, dl)
 	}
 	return out, cut
 }
@@ -645,7 +739,10 @@ func (s *Server) commitPage(w http.ResponseWriter, r *http.Request) {
 	f := strings.SplitN(head, "\x00", 6)
 	d := commitData{Sha: f[0], Author: f[1], Email: f[2], Parents: f[4], Message: f[5]}
 	d.Time, _ = strconv.ParseInt(f[3], 10, 64)
-	diff, _ := repo.Run(nil, "show", "--format=", "--no-color", "-M", "--first-parent", "--stat", "--patch", d.Sha)
+	if ns, err := repo.Run(nil, "show", "--format=", "-M", "--first-parent", "--numstat", "-z", d.Sha); err == nil {
+		d.Files = numstat(ns)
+	}
+	diff, _ := repo.Run(nil, "show", "--format=", "--no-color", "-M", "--first-parent", "--patch", d.Sha)
 	d.Lines, d.Cut = diffLines(diff)
 	s.render(w, "commit", page{Title: name + " · " + d.Sha[:10], Project: name, Tab: "history", Data: d})
 }
@@ -776,6 +873,20 @@ type publicData struct {
 	DiffStat string
 	HasToken bool
 	BaseSet  bool // "Line up again" is offered
+	GitHub2  ghState
+	Unsaved  int
+	// The dry run's preview: what the publish changes on GitHub.
+	Changes []change
+	Added   int
+	Removed int
+	Changed int
+	Commits []logEntry
+	Diff    []diffLine
+	DiffCut bool
+}
+
+type change struct {
+	Status, Path string
 }
 
 // PublishOptions gives the options of a publish; set by main.
@@ -792,6 +903,10 @@ func (s *Server) publicPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) publicData(repo gitx.Repo, check bool) *publicData {
 	d := &publicData{}
+	d.GitHub2 = s.githubState(repo, s.Store.MetaOf(path.Base(repo.Dir)))
+	if ch, _ := repo.Changed(); len(ch) > 0 {
+		d.Unsaved = len(ch)
+	}
 	branch := vault.Branch(repo)
 	text, err := repo.Run(nil, "show", "refs/heads/"+branch+":"+publish.RulesFile)
 	if err == nil {
@@ -843,16 +958,62 @@ func (s *Server) publicData(repo gitx.Repo, check bool) *publicData {
 					}
 				}
 			}
-		} else if res != nil && res.Note == "" {
+		}
+		switch {
+		case err != nil || res == nil:
+		case res.Note != "":
+			d.Message = res.Note
+		default:
+			if res.PublicHead != "" {
+				s.previewPublish(repo, res, d)
+			}
 			d.Message = fmt.Sprintf("Ready: %d new public commit(s), nothing private found.", res.NewCommits)
 			if ch, _ := repo.Changed(); len(ch) > 0 {
 				d.Message += fmt.Sprintf(" The %d unsaved edit(s) on the server aren't included: save them under Changes first to publish them.", len(ch))
 			}
-		} else if res != nil {
-			d.Message = res.Note
 		}
 	}
 	return d
+}
+
+// previewPublish fills in what a publish would change on GitHub: the files,
+// the commits and the diff, from what GitHub has now to the new public head.
+func (s *Server) previewPublish(repo gitx.Repo, res *publish.Result, d *publicData) {
+	from := "4b825dc642cb6eb9a060e54bf8d69288fbee4904" // the empty tree
+	if res.GitHubHead != "" {
+		if h, _ := repo.Resolve(res.GitHubHead); h != "" {
+			from = h
+		} else {
+			return
+		}
+	}
+	out, err := repo.Run(nil, "diff", "--name-status", "-z", "--no-renames", from, res.PublicHead)
+	if err != nil {
+		return
+	}
+	parts := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(parts); i += 2 {
+		st, p := parts[i], parts[i+1]
+		if st == "" {
+			continue
+		}
+		switch st[:1] {
+		case "A":
+			d.Added++
+		case "D":
+			d.Removed++
+		default:
+			d.Changed++
+		}
+		d.Changes = append(d.Changes, change{Status: st[:1], Path: p})
+	}
+	rng := []string{"-n", "50", res.PublicHead}
+	if res.GitHubHead != "" {
+		rng = append(rng, "^"+from)
+	}
+	d.Commits = readLog(repo, rng...)
+	diff, _ := repo.Run(nil, "diff", "--no-color", "--no-renames", from, res.PublicHead)
+	d.Diff, d.DiffCut = diffLines(diff)
 }
 
 func (s *Server) publicPost(w http.ResponseWriter, r *http.Request) {
@@ -917,7 +1078,7 @@ func (s *Server) publicPost(w http.ResponseWriter, r *http.Request) {
 			back(w, r, to, "Publishing is not set up.")
 			return
 		}
-		res, err := s.Publish(name, false)
+		res, err := s.publish(name, false)
 		if err != nil {
 			back(w, r, to+"?check=1", err.Error())
 			return
@@ -962,6 +1123,11 @@ func (s *Server) workPage(w http.ResponseWriter, r *http.Request) {
 // ---- settings
 
 type settingsData struct {
+	Backup   store.Backup
+	Running  bool
+	Health   []healthRow // projects whose last check found a problem
+	Checked  int         // projects checked at least once
+	Size     int64
 	Pending  []store.Pending
 	Devices  []store.Device
 	Words    string
@@ -981,12 +1147,27 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Words = strings.Join(st.PrivateWords, "\n")
 		d.HasToken = st.GitHubToken != ""
+		d.Backup = st.Backup
+		for n, m := range st.Projects {
+			if m.Health.At.IsZero() {
+				continue
+			}
+			d.Checked++
+			d.Size += m.Size
+			if !m.Health.OK {
+				d.Health = append(d.Health, healthRow{Name: n, Meta: *m})
+			}
+		}
 	})
+	d.Running = Running()
+	sort.Slice(d.Health, func(i, j int) bool { return d.Health[i].Name < d.Health[j].Name })
 	s.render(w, "settings", page{Title: "Settings", Data: d, Flash: r.URL.Query().Get("flash")})
 }
 
 func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("what") {
+	case "backup", "run":
+		s.checksPost(w, r, r.PathValue("what"))
 	case "approve":
 		if err := s.ApproveDevice(r.FormValue("code")); err != nil {
 			back(w, r, "/settings", err.Error())

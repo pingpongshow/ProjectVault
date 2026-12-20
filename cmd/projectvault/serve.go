@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"log"
@@ -88,6 +89,10 @@ func serve(args []string) int {
 		// not in it until they are saved as a version.
 		return publish.Publish(r, project, opts(dry))
 	}
+
+	// Sizes, integrity checks, GitHub state and the backup: soon after the
+	// start, then every day.
+	go srv.Maintain(context.Background(), 2*time.Minute)
 
 	listenAdmin(srv)
 	hs := &http.Server{

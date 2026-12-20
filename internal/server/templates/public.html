@@ -4,7 +4,14 @@
   <h2>Publish to GitHub</h2>
   <p>{{if .GitHub}}To <a href="{{.GitHub}}">{{.GitHub}}</a>.{{else}}No GitHub address yet: set <code>github</code> in the rules below.{{end}}
   {{if not .HasToken}}<br><span class="warn">No GitHub token yet: add one under <a href="/settings#github">Settings</a>.</span>{{end}}</p>
-  <p class="muted">{{.Base}}{{if .Pushed}} Last pushed: <code>{{short .Pushed}}</code>.{{end}}</p>
+  {{with .GitHub2}}{{if .URL}}
+  <p class="row tight">
+    {{if .Found}}<span class="chip">{{if .Private}}private repository{{else}}public repository{{end}}</span>{{else if .Err}}<span class="chip warn" title="{{.Err}}">GitHub: {{.Err}}</span>{{end}}
+    {{if not .Published}}<span class="chip">never published from here</span>{{else if .Unpublished}}<span class="chip warn">{{.Unpublished}} commit(s) not published</span>{{else}}<span class="chip good">in step</span>{{end}}
+    {{if .Published}}<span class="muted small">last published {{ago .PublishedAt}}</span>{{end}}
+  </p>{{end}}{{end}}
+  <p class="muted small">{{.Base}}{{if .Pushed}} Last pushed: <code>{{short .Pushed}}</code>.{{end}}</p>
+  {{if .Unsaved}}<p class="warn">{{.Unsaved}} unsaved edit(s) on the server aren't in the history, so they aren't published. <a href="/p/{{esc $.Project}}/changes">Save them under Changes</a> first if they should be.</p>{{end}}
   {{if .Message}}<p class="{{if .Result}}{{if .Result.Findings}}error{{end}}{{end}}">{{.Message}}</p>{{end}}
   {{if .Differs}}
     <p>The first public commit would change GitHub's copy like this:</p>
@@ -30,17 +37,35 @@
   </tbody></table>
   <p class="muted">Fix a finding in the project (a checkout or the share), or allow it. Allowed findings are kept in <code>.projectvault-allow</code>, which is never public.</p>
   {{end}}{{end}}
+
+  {{if .Changes}}
+  <h3>What this publish changes on GitHub</h3>
+  <p class="row tight"><span class="chip good">{{.Added}} added</span> <span class="chip">{{.Changed}} changed</span> <span class="chip {{if .Removed}}bad{{end}}">{{.Removed}} removed</span> <span class="muted small">in {{len .Commits}} new public commit(s)</span></p>
+  {{if .Removed}}<p class="warn">Files will be removed from GitHub. Check they are meant to go (a new never rule removes a file from the next public commit on).</p>{{end}}
+  <table class="list changes"><tbody>
+  {{range .Changes}}<tr class="ch-{{.Status}}"><td class="nowrap">{{if eq .Status "A"}}added{{else if eq .Status "D"}}<b>removed</b>{{else}}changed{{end}}</td><td><code>{{.Path}}</code></td></tr>{{end}}
+  </tbody></table>
+  <details><summary>The new public commits ({{len .Commits}})</summary>
+    <table class="list"><tbody>{{range .Commits}}<tr><td><code>{{short .Sha}}</code></td><td>{{.Subject}}</td><td class="muted nowrap">{{unix .Time}}</td></tr>{{end}}</tbody></table>
+  </details>
+  <details><summary>The whole diff</summary>
+    <pre class="diff">{{range .Diff}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre>{{if .DiffCut}}<p class="muted">The rest is too long to show.</p>{{end}}
+  </details>
+  {{end}}
   <div class="row">
-    <a class="button quiet" href="?check=1">Check now</a>
-    <form method="post" action="/p/{{esc $.Project}}/public/publish"><button>Publish</button></form>
+    <a class="button quiet" href="?check=1">{{if .Result}}Check again{{else}}Check now (dry run){{end}}</a>
+    <form method="post" action="/p/{{esc $.Project}}/public/publish" data-confirm="Publish to {{.GitHub}} now?{{if .Changes}} {{.Added}} added, {{.Changed}} changed, {{.Removed}} removed.{{else}} (No dry run shown: the check runs again before anything is pushed.){{end}}"><button>Publish</button></form>
   </div>
+  <p class="muted small">Publishing checks again before it pushes, and pushes only what passes.</p>
 </section>
 
 <section class="box">
   <h2>Public rules</h2>
   <p class="muted">Paths that never go public, in <code>.gitignore</code> style. Always private as well: <code>.projectvault.toml</code>, <code>.env</code>, <code>*.key</code>, SSH keys. New rules apply to everything not yet on GitHub; what's already on GitHub stays in its history. <code>.env.example</code>-style files are public unless a rule says otherwise.</p>
-  <form method="post" action="/p/{{esc $.Project}}/public/rules" class="stack">
+  <form method="post" action="/p/{{esc $.Project}}/public/rules" class="stack" id="rules-form" data-preview="/p/{{esc $.Project}}/public/preview">
     <textarea name="rules" rows="10" spellcheck="false">{{.Rules}}</textarea>
+    <div id="rules-preview" class="rules-preview" aria-live="polite"><p class="muted small">As you type, this shows which files each rule matches.</p></div>
     <button>Save rules</button>
   </form>
 </section>

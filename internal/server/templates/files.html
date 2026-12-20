@@ -1,36 +1,34 @@
 {{define "body"}}
 {{with .Data}}
-{{if .Top}}
-<section class="box comments" id="comments">
-<h2>Comments</h2>
-<form method="post" action="/p/{{esc $.Project}}/comments">
-  <textarea name="text" rows="3" maxlength="10000" placeholder="Write a comment about this project" required></textarea>
-  <p class="row"><button>Add comment</button> <span class="muted">Kept on the server only; never published.</span></p>
-</form>
-{{range .Comments}}
-<div class="comment">
-  <div class="comment-head">
-    <span class="muted" title="{{stamp .At}}">{{ago .At}}</span>
-    <form method="post" action="/p/{{esc $.Project}}/comments/{{esc .ID}}/delete" data-confirm="Delete this comment?"><button class="link">Delete</button></form>
-  </div>
-  <div class="comment-text">{{.Text}}</div>
-</div>
-{{end}}
-</section>
-{{end}}
 {{if .Empty}}<p class="muted">No commits yet. Check it out with <code>projectvault checkout {{$.Project}}</code>, or put files in its folder on the share and save a version under Changes.</p>{{else}}
+<div class="row spread">
 <p class="crumbs">
   <a href="/p/{{esc $.Project}}/files/{{esc .Rev}}/">{{$.Project}}</a>
   {{range crumbs .Path}} / <a href="/p/{{esc $.Project}}/files/{{esc $.Data.Rev}}/{{index . 1}}">{{index . 0}}</a>{{end}}
   <span class="muted">at {{if .Head}}{{.Rev}}{{else}}{{short .Rev}}{{end}}</span>
 </p>
-{{if .File}}
+<span class="row tight">
+  {{if .PrivateN}}{{if .Private}}<a class="button quiet" href="/p/{{esc $.Project}}/files/{{esc .Rev}}/">All files</a>{{else}}<a class="button quiet" href="/p/{{esc $.Project}}/files/{{esc .Rev}}/?private=1">Only private files ({{.PrivateN}})</a>{{end}}{{end}}
+  {{if not .Private}}<a class="button quiet" href="/p/{{esc $.Project}}/history?path={{.Path}}">History{{if .Path}} of this{{end}}</a>{{end}}
+</span>
+</div>
+{{if .Private}}
+  <p class="muted">The {{.PrivateN}} file(s) that never go public, by the rules at this commit.</p>
+  <table class="list files"><tbody>
+  {{range .All}}<tr class="private"><td><a href="/p/{{esc $.Project}}/files/{{esc $.Data.Rev}}/{{.}}">{{.}}</a></td><td><span class="chip private">never public</span></td></tr>{{end}}
+  </tbody></table>
+{{else if .File}}
   <p class="row">
     <span class="muted">{{.File.Size}} bytes</span>
     {{if .File.Private}}<span class="chip private">never public</span>{{end}}
     <a href="/p/{{esc $.Project}}/raw/{{esc .Rev}}/{{.Path}}">Download</a>
+    {{if .File.Markdown}}<a href="?source=1">Show the text</a>{{else if .File.Source}}<a href="?">Show it rendered</a>{{end}}
   </p>
-  {{if .File.Binary}}<p class="muted">Binary file.</p>{{else if .File.TooBig}}<p class="muted">Too large to show.</p>{{else}}<pre class="code">{{.File.Text}}</pre>{{end}}
+  {{if .File.Image}}<p class="image"><img src="/p/{{esc $.Project}}/img/{{esc .Rev}}/{{.Path}}" alt="{{.Path}}"></p>
+  {{else if .File.Binary}}<p class="muted">Binary file.</p>
+  {{else if .File.TooBig}}<p class="muted">Too large to show.</p>
+  {{else if .File.Markdown}}<div class="box markdown">{{.File.Markdown}}</div>
+  {{else}}<pre class="code hl">{{.File.Code}}</pre>{{end}}
 {{else}}
 <table class="list files">
 <tbody>

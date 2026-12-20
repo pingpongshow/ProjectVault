@@ -12,6 +12,7 @@
 <header class="top">
   <a class="brand" href="/"><img src="/static/icon.svg" alt=""> ProjectVault</a>
   {{if not .Bare}}<nav>
+    <form method="get" action="/search" class="inline search"><input type="search" name="q" placeholder="Search projects, comments, files" aria-label="Search"></form>
     <a href="/">Projects</a>
     <a href="/settings">Settings</a>
     <form method="post" action="/signout" class="inline"><button class="link">Sign out</button></form>
@@ -21,7 +22,8 @@
 {{if .Project}}
   <h1><a href="/p/{{esc .Project}}">{{.Project}}</a></h1>
   <nav class="tabs">
-    <a href="/p/{{esc .Project}}" {{if eq .Tab "files"}}class="on"{{end}}>Files</a>
+    <a href="/p/{{esc .Project}}" {{if eq .Tab "overview"}}class="on"{{end}}>Overview</a>
+    <a href="/p/{{esc .Project}}/files" {{if eq .Tab "files"}}class="on"{{end}}>Files</a>
     <a href="/p/{{esc .Project}}/history" {{if eq .Tab "history"}}class="on"{{end}}>History</a>
     <a href="/p/{{esc .Project}}/changes" {{if eq .Tab "changes"}}class="on"{{end}}>Changes</a>
     <a href="/p/{{esc .Project}}/checkouts" {{if eq .Tab "checkouts"}}class="on"{{end}}>Checkouts</a>

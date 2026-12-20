@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -12,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/pingpongshow/projectvault/internal/gitx"
+	"github.com/pingpongshow/projectvault/internal/publish"
 	"github.com/pingpongshow/projectvault/internal/store"
 	"github.com/pingpongshow/projectvault/internal/vault"
 )
@@ -170,7 +173,7 @@ func TestUIAuthAndPages(t *testing.T) {
 	e := newEnv(t)
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
-	get := func(p string, want int, has string) {
+	get := func(p string, want int, has string) string {
 		t.Helper()
 		resp, err := c.Get(e.ts.URL + p)
 		if err != nil {
@@ -181,6 +184,20 @@ func TestUIAuthAndPages(t *testing.T) {
 		if resp.StatusCode != want || !strings.Contains(string(b), has) {
 			t.Fatalf("GET %s: %d %q…", p, resp.StatusCode, string(b)[:min(len(b), 300)])
 		}
+		return string(b)
+	}
+	previewJSON := func(t *testing.T, _ *env, rules string) []byte {
+		t.Helper()
+		req, _ := http.NewRequest("POST", e.ts.URL+"/p/demo/public/preview", strings.NewReader(url.Values{"rules": {rules}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", e.ts.URL)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return b
 	}
 	post := func(p string, form url.Values, origin string) *http.Response {
 		t.Helper()
@@ -213,8 +230,8 @@ func TestUIAuthAndPages(t *testing.T) {
 	get("/p/demo/changes", 200, "PLAN.md")
 	post("/p/demo/changes", url.Values{"message": {"First"}}, "")
 	get("/p/demo/history", 200, "First")
-	get("/p/demo", 200, "main.go")
-	get("/p/demo/files/main/PLAN.md", 200, "plan &lt;b&gt;")
+	get("/p/demo/files", 200, "main.go")
+	get("/p/demo/files/main/PLAN.md?source=1", 200, "plan &lt;b&gt;")
 	post("/p/demo/public/rules", url.Values{"rules": {"[public]\ngithub = \"\"\nnever = [\"PLAN.md\"]\n"}}, "")
 	get("/p/demo/public", 200, "never public")
 	get("/p/demo/checkouts", 200, "Not checked out anywhere")
@@ -243,6 +260,86 @@ func TestUIAuthAndPages(t *testing.T) {
 		t.Fatalf("after delete: %+v", cs)
 	}
 	get("/", 200, "Add a comment")
+
+	// Edit, pin and links in comments.
+	post("/p/demo/comments", url.Values{"text": {"See https://example.com/x."}}, "")
+	post("/p/demo/comments", url.Values{"text": {"Plain"}}, "")
+	cs := e.srv.Store.Comments("demo")
+	get("/p/demo", 200, `<a href="https://example.com/x" rel="noopener noreferrer" target="_blank">https://example.com/x</a>.`)
+	post("/p/demo/comments/"+cs[1].ID+"/pin", nil, "")
+	post("/p/demo/comments/"+cs[1].ID+"/edit", url.Values{"text": {"Pinned and edited"}}, "")
+	if c := e.srv.Store.Comments("demo")[0]; !c.Pinned || c.Text != "Pinned and edited" {
+		t.Fatalf("%+v", c)
+	}
+	get("/", 200, "📌 Pinned and edited")
+
+	// Description and status; archived projects leave the list.
+	post("/p/demo/info", url.Values{"description": {"A demo <thing>"}, "status": {"paused"}}, "")
+	get("/", 200, "A demo &lt;thing&gt;")
+	get("/p/demo", 200, `<option value="paused" selected>`)
+	post("/p/demo/info", url.Values{"status": {"archived"}}, "")
+	get("/", 200, "No projects with this status")
+	get("/?status=archived", 200, "status-archived")
+	post("/p/demo/info", url.Values{"status": {"active"}}, "")
+
+	// Files: highlighting, Markdown, images, private files only.
+	os.WriteFile(filepath.Join(srvDir, "README.md"), []byte("# Hello\n\n![pic](img/a.png) [doc](docs/x.md) <script>alert(1)</script>\n"), 0o644)
+	os.MkdirAll(filepath.Join(srvDir, "img"), 0o755)
+	os.WriteFile(filepath.Join(srvDir, "img", "a.png"), []byte("\x89PNG\r\n\x1a\nfake"), 0o644)
+	os.WriteFile(filepath.Join(srvDir, "main.go"), []byte("package main\n// note\nfunc main() { s := \"x<y\" }\n"), 0o644)
+	post("/p/demo/changes", url.Values{"message": {"Readme"}}, "")
+	get("/p/demo", 200, "<h1>Hello</h1>")
+	get("/p/demo", 200, `src="/p/demo/img/main/img/a.png"`)
+	get("/p/demo", 200, `href="/p/demo/files/main/docs/x.md"`)
+	if body := get("/p/demo", 200, "Hello"); strings.Contains(body, "<script>alert") {
+		t.Fatal("raw HTML from a README was shown")
+	}
+	get("/p/demo/files/main/main.go", 200, `<span class="k">func</span>`)
+	get("/p/demo/files/main/main.go", 200, `<span class="s">&#34;x&lt;y&#34;</span>`)
+	get("/p/demo/files/main/main.go", 200, `<span class="c">// note</span>`)
+	get("/p/demo/files/main/README.md?source=1", 200, "# Hello")
+	get("/p/demo/files/main/img/a.png", 200, `<img src="/p/demo/img/main/img/a.png"`)
+	get("/p/demo/img/main/img/a.png", 200, "PNG")
+	get("/p/demo/img/main/main.go", 404, "")
+	get("/p/demo/files/main/?private=1", 200, "PLAN.md")
+	get("/p/demo/history?path=main.go", 200, "History of <code>main.go</code>")
+	get("/p/demo/history?path=main.go", 200, "Readme")
+	r, _ := e.srv.V.Repo("demo")
+	head, _ := r.Head()
+	get("/p/demo/commit/"+head, 200, `href="#f0"`)
+
+	// Search: names, comments, file names, file text.
+	get("/search?q=pinned", 200, "Pinned and edited")
+	get("/search?q=x%3Cy", 200, "main.go:3")
+	get("/search?q=a.png", 200, "img/a.png")
+
+	// Rules preview.
+	var pv rulePreview
+	if b := previewJSON(t, e, "[public]\nnever = [\"img/\", \"nothing-here\"]\n"); json.Unmarshal(b, &pv) != nil || len(pv.Rules) != 2 || pv.Rules[0].Count != 1 || pv.Rules[1].Count != 0 {
+		t.Fatalf("preview: %s", b)
+	} else if !slices.Contains(pv.Changes, "+ img/a.png") || !slices.Contains(pv.Changes, "- PLAN.md") {
+		t.Fatalf("preview changes: %v", pv.Changes)
+	}
+	if b := previewJSON(t, e, "[public\n"); !strings.Contains(string(b), "error") {
+		t.Fatalf("bad rules: %s", b)
+	}
+
+	// Checks and backup.
+	bdir := t.TempDir()
+	post("/settings/backup", url.Values{"dir": {bdir}}, "")
+	e.srv.RunChecks(context.Background())
+	if m := e.srv.Store.MetaOf("demo"); !m.Health.OK || m.Size == 0 {
+		t.Fatalf("checks: %+v", m)
+	}
+	if out, err := e.git(filepath.Join(bdir, "projects", "demo.git"), "log", "--format=%s", "-1", "main"); err != nil || !strings.Contains(out, "Readme") {
+		t.Fatal("backup:", out, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(bdir, "projectvault.json")); len(b) == 0 || strings.Contains(string(b), "sessions\": {\n    \"") {
+		t.Fatal("state copy")
+	}
+	get("/settings", 200, "projects copied")
+	get("/", 200, "KB")
+
 	if resp := post("/p/nope/comments", url.Values{"text": {"x"}}, ""); resp.StatusCode != 404 {
 		t.Fatal("comment on a missing project", resp.StatusCode)
 	}
@@ -329,5 +426,65 @@ func TestParseSize(t *testing.T) {
 		if _, err := ParseSize(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// The Public page's dry run shows what a publish changes on GitHub, and the
+// GitHub state follows the pushes.
+func TestPublishPreviewAndGitHubState(t *testing.T) {
+	e := newEnv(t)
+	gh := filepath.Join(t.TempDir(), "github.git")
+	if _, err := e.git("/", "init", "-q", "--bare", "-b", "main", gh); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.srv.V.Create("pub"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(e.srv.V.Root, "pub")
+	os.WriteFile(filepath.Join(dir, ".projectvault.toml"), []byte("[public]\ngithub = \""+gh+"\"\nnever = [\"PLAN.md\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "PLAN.md"), []byte("secret plan\n"), 0o644)
+	if _, err := e.srv.V.SaveVersion("pub", "First"); err != nil {
+		t.Fatal(err)
+	}
+	old := PublishOptions
+	t.Cleanup(func() { PublishOptions = old })
+	PublishOptions = func(dry bool) publish.Options {
+		return publish.Options{Who: publish.Identity{Name: "P", Email: "p@example.invalid"}, Dry: dry}
+	}
+	e.srv.Publish = func(project string, dry bool) (any, error) {
+		r, _ := e.srv.V.Repo(project)
+		return publish.Publish(r, project, PublishOptions(dry))
+	}
+	r, _ := e.srv.V.Repo("pub")
+	d := e.srv.publicData(r, true)
+	if d.Added != 2 || d.Removed != 0 || len(d.Commits) != 1 {
+		t.Fatalf("first preview: %+v %s", d.Changes, d.Message)
+	}
+	for _, c := range d.Changes {
+		if c.Path == "PLAN.md" {
+			t.Fatal("a private file in the preview")
+		}
+	}
+	if g := e.srv.githubState(r, e.srv.Store.MetaOf("pub")); g.Published || g.Unpublished != 1 {
+		t.Fatalf("before: %+v", g)
+	}
+	if _, err := e.srv.publish("pub", false); err != nil {
+		t.Fatal(err)
+	}
+	if m := e.srv.Store.MetaOf("pub"); m.PublishedAt.IsZero() {
+		t.Fatal("publish time not kept")
+	}
+	if g := e.srv.githubState(r, e.srv.Store.MetaOf("pub")); !g.Published || g.Unpublished != 0 {
+		t.Fatalf("after: %+v", g)
+	}
+	os.Remove(filepath.Join(dir, "b.txt"))
+	if _, err := e.srv.V.SaveVersion("pub", "Drop b"); err != nil {
+		t.Fatal(err)
+	}
+	d = e.srv.publicData(r, true)
+	if d.Removed != 1 || d.Added != 0 || len(d.Changes) != 1 || d.Changes[0].Path != "b.txt" || d.GitHub2.Unpublished != 1 {
+		t.Fatalf("second preview: %+v", d)
 	}
 }

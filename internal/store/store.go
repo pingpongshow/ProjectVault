@@ -78,13 +78,142 @@ type State struct {
 	// They live only in this file, never in a project's history, so they
 	// can't reach GitHub.
 	Comments map[string][]Comment `json:"comments,omitempty"`
+	// Projects holds what the server knows about each project besides its
+	// history: description, status, size, health, GitHub state.
+	Projects map[string]*Meta `json:"projects,omitempty"`
+	Backup   Backup           `json:"backup"`
+}
+
+// Project statuses. "" reads as active.
+const (
+	Active   = "active"
+	Paused   = "paused"
+	Idea     = "idea"
+	Archived = "archived"
+)
+
+// Statuses are the statuses in the order they are offered.
+var Statuses = []string{Active, Paused, Idea, Archived}
+
+// Meta is the server's own record of a project.
+type Meta struct {
+	Description string `json:"description,omitempty"`
+	Status      string `json:"status,omitempty"`
+	// Size is the project's folder on the server, history included, in bytes.
+	Size   int64     `json:"size,omitempty"`
+	SizeAt time.Time `json:"size_at,omitempty"`
+	Health Check     `json:"health"`
+	GitHub GitHub    `json:"github"`
+	// PublishedAt is the last publish from this server that pushed.
+	PublishedAt time.Time `json:"published_at,omitempty"`
+}
+
+// Check is the result of a job that ran on its own.
+type Check struct {
+	At  time.Time `json:"at,omitempty"`
+	OK  bool      `json:"ok"`
+	Msg string    `json:"msg,omitempty"`
+}
+
+// GitHub is what GitHub said about a project's public repository.
+type GitHub struct {
+	At      time.Time `json:"at,omitempty"`
+	Repo    string    `json:"repo,omitempty"` // https://github.com/owner/name
+	Found   bool      `json:"found"`
+	Private bool      `json:"private"`
+	Err     string    `json:"err,omitempty"`
+}
+
+// Backup is where the projects are copied, and how the last copy went.
+type Backup struct {
+	Dir  string `json:"dir,omitempty"`
+	Last Check  `json:"last"`
+}
+
+// StatusOf reads a status, "" as active.
+func (m *Meta) StatusOf() string {
+	if m == nil || m.Status == "" {
+		return Active
+	}
+	return m.Status
+}
+
+// ValidStatus says whether s is one of Statuses.
+func ValidStatus(s string) bool {
+	for _, x := range Statuses {
+		if s == x {
+			return true
+		}
+	}
+	return false
+}
+
+// Snapshot is the state file's text for a backup: without the GitHub token
+// and the sign-in sessions.
+func (s *Store) Snapshot() ([]byte, error) {
+	var b []byte
+	var err error
+	s.View(func(st *State) {
+		cp := *st
+		cp.GitHubToken = ""
+		cp.Sessions = map[string]time.Time{}
+		b, err = json.MarshalIndent(&cp, "", "  ")
+	})
+	return b, err
+}
+
+// MetaOf returns a copy of project's record (an empty one if there is none).
+func (s *Store) MetaOf(project string) Meta {
+	var m Meta
+	s.View(func(st *State) {
+		if p := st.Projects[project]; p != nil {
+			m = *p
+		}
+	})
+	return m
+}
+
+// EditMeta changes project's record.
+func (s *Store) EditMeta(project string, f func(*Meta)) error {
+	return s.Update(func(st *State) error {
+		if st.Projects == nil {
+			st.Projects = map[string]*Meta{}
+		}
+		m := st.Projects[project]
+		if m == nil {
+			m = &Meta{}
+			st.Projects[project] = m
+		}
+		f(m)
+		return nil
+	})
+}
+
+// MaxDescription is the longest description kept, in bytes.
+const MaxDescription = 500
+
+// SetInfo sets a project's description and status.
+func (s *Store) SetInfo(project, description, status string) error {
+	description = strings.Join(strings.Fields(description), " ")
+	if len(description) > MaxDescription {
+		return fmt.Errorf("the description is longer than %d characters", MaxDescription)
+	}
+	if status == "" {
+		status = Active
+	}
+	if !ValidStatus(status) {
+		return fmt.Errorf("unknown status %q", status)
+	}
+	return s.EditMeta(project, func(m *Meta) { m.Description, m.Status = description, status })
 }
 
 // Comment is one note the owner wrote about a project.
 type Comment struct {
-	ID   string    `json:"id"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
+	ID     string    `json:"id"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+	Edited time.Time `json:"edited,omitempty"`
+	Pinned bool      `json:"pinned,omitempty"`
 }
 
 // MaxComment is the longest comment kept, in bytes.
@@ -96,17 +225,61 @@ var (
 	ErrLongComment  = fmt.Errorf("the comment is longer than %d characters", MaxComment)
 )
 
-// AddComment keeps a new comment on project, newest last.
-func (s *Store) AddComment(project, text string) (Comment, error) {
+func cleanComment(text string) (string, error) {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	switch {
 	case text == "":
-		return Comment{}, ErrEmptyComment
+		return "", ErrEmptyComment
 	case len(text) > MaxComment:
-		return Comment{}, ErrLongComment
+		return "", ErrLongComment
+	}
+	return text, nil
+}
+
+// EditComment changes a comment's text.
+func (s *Store) EditComment(project, id, text string) error {
+	text, err := cleanComment(text)
+	if err != nil {
+		return err
+	}
+	return s.Update(func(st *State) error {
+		for i := range st.Comments[project] {
+			if c := &st.Comments[project][i]; c.ID == id {
+				c.Text, c.Edited = text, time.Now().UTC()
+				return nil
+			}
+		}
+		return errors.New("that comment isn't there any more")
+	})
+}
+
+// PinComment pins a comment to the top (only one is pinned), or unpins it.
+func (s *Store) PinComment(project, id string, pin bool) error {
+	return s.Update(func(st *State) error {
+		found := false
+		for i := range st.Comments[project] {
+			c := &st.Comments[project][i]
+			if c.ID == id {
+				c.Pinned, found = pin, true
+			} else if pin {
+				c.Pinned = false
+			}
+		}
+		if !found {
+			return errors.New("that comment isn't there any more")
+		}
+		return nil
+	})
+}
+
+// AddComment keeps a new comment on project, newest last.
+func (s *Store) AddComment(project, text string) (Comment, error) {
+	text, err := cleanComment(text)
+	if err != nil {
+		return Comment{}, err
 	}
 	c := Comment{ID: RandomID(9), Text: text, At: time.Now().UTC()}
-	err := s.Update(func(st *State) error {
+	err = s.Update(func(st *State) error {
 		if st.Comments == nil {
 			st.Comments = map[string][]Comment{}
 		}
@@ -135,14 +308,19 @@ func (s *Store) DeleteComment(project, id string) error {
 	})
 }
 
-// Comments returns a copy of project's comments, newest first.
+// Comments returns a copy of project's comments: the pinned one first, then
+// newest first.
 func (s *Store) Comments(project string) []Comment {
 	var out []Comment
 	s.View(func(st *State) {
 		cs := st.Comments[project]
 		out = make([]Comment, 0, len(cs))
 		for i := len(cs) - 1; i >= 0; i-- {
-			out = append(out, cs[i])
+			if cs[i].Pinned {
+				out = append([]Comment{cs[i]}, out...)
+			} else {
+				out = append(out, cs[i])
+			}
 		}
 	})
 	return out
