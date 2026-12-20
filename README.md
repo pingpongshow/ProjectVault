@@ -32,6 +32,7 @@ an app in the list; `packaging/projectvault.toml` is its entry.
 | `PV_LISTEN` | `:7700` | |
 | `PV_PUBLISH_NAME`, `PV_PUBLISH_EMAIL` | the GitHub noreply identity | on every public commit and the server's own commits |
 | `PV_SHARE_URL` | | where the projects folder is on the network, shown on each project's page |
+| `PV_MAX_PUSH` | `16G` | the largest push taken (one return or import); pushes are stored in `<data>/.push-spool` while they come in |
 
 ## On your computers
 

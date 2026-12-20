@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -235,4 +237,71 @@ func TestUIAuthAndPages(t *testing.T) {
 	// Signed out: pages send you to sign in.
 	post("/signout", nil, "")
 	get("/p/demo", 200, "Sign in")
+}
+
+// A push is taken up to MaxPush, streamed to SpoolDir rather than held in
+// memory; a larger one is refused with a message that names the setting.
+func TestPushLimitAndSpool(t *testing.T) {
+	e := newEnv(t)
+	e.call("POST", "/api/projects", e.token, map[string]string{"name": "big"}, nil, 201)
+	var co struct {
+		Checkout store.Checkout
+		Ref      string
+		GitURL   string `json:"git_url"`
+	}
+	e.call("POST", "/api/projects/big/checkouts", e.token, map[string]string{"folder": "/tmp/x"}, &co, 201)
+	local := filepath.Join(t.TempDir(), "big")
+	if _, err := e.git("/", "clone", "-q", e.ts.URL+co.GitURL, local); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 48<<20) // incompressible, so the pack is as big
+	rand.Read(data)
+	os.WriteFile(filepath.Join(local, "data.bin"), data, 0o644)
+	e.git(local, "add", "-A")
+	e.git(local, "commit", "-q", "-m", "data")
+
+	oldMax, oldSpool := MaxPush, SpoolDir
+	t.Cleanup(func() { MaxPush, SpoolDir = oldMax, oldSpool })
+	SpoolDir = filepath.Join(t.TempDir(), "spool")
+
+	MaxPush = 8 << 20
+	out, err := e.git(local, "push", "origin", "HEAD:"+co.Ref)
+	if err == nil {
+		t.Fatal("push over the limit accepted")
+	}
+	if !strings.Contains(out+err.Error(), "413") && !strings.Contains(out+err.Error(), "too large") {
+		t.Fatal("refused, but not as too large:", out, err)
+	}
+
+	MaxPush = 1 << 30
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	if _, err := e.git(local, "push", "-q", "origin", "HEAD:"+co.Ref); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 16<<20 {
+		t.Fatalf("taking a 48 MB push allocated %d MB", grew>>20)
+	}
+	if ents, _ := os.ReadDir(SpoolDir); len(ents) != 0 {
+		t.Fatal("spool files left:", ents)
+	}
+	r := gitx.Repo{Dir: filepath.Join(e.srv.V.Root, "big")}
+	if n, err := r.Line("cat-file", "-s", co.Ref+":data.bin"); err != nil || n != "50331648" {
+		t.Fatal(n, err)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{"16G": 16 << 30, "8192M": 8 << 30, "500k": 500 << 10, "6GiB": 6 << 30, "1024": 1024, "2T": 2 << 40} {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("%s: %d %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "G", "-1G", "lots", "0"} {
+		if _, err := ParseSize(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
 }

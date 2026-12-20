@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"net/http/cgi"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -272,10 +274,18 @@ func (s *Server) git(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(rest, name+".git/") {
 		r2.URL.Path = "/" + name + strings.TrimPrefix(rest, name+".git")
 	}
+	if r2.ContentLength > MaxPush {
+		http.Error(w, tooLarge(), http.StatusRequestEntityTooLarge)
+		return
+	}
 	// git sends a push over 1 MB as a chunked body, which CGI can't pass on.
-	// Spool it to a file first, so the backend gets a length.
+	// Spool it to a file first (streamed to disk, never held in memory), so
+	// the backend gets a length.
 	if len(r2.TransferEncoding) > 0 {
-		f, err := os.CreateTemp("", "projectvault-push-")
+		if SpoolDir != "" {
+			_ = os.MkdirAll(SpoolDir, 0o700)
+		}
+		f, err := os.CreateTemp(SpoolDir, "projectvault-push-")
 		if err != nil {
 			http.Error(w, "can't take the push", http.StatusInternalServerError)
 			return
@@ -284,7 +294,12 @@ func (s *Server) git(w http.ResponseWriter, r *http.Request) {
 		defer f.Close()
 		n, err := io.Copy(f, http.MaxBytesReader(w, r2.Body, MaxPush))
 		if err != nil {
-			http.Error(w, "push too large or cut short", http.StatusRequestEntityTooLarge)
+			var mbe *http.MaxBytesError
+			if errors.As(err, &mbe) {
+				http.Error(w, tooLarge(), http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "push cut short or not stored: "+err.Error(), http.StatusBadRequest)
+			}
 			return
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -297,8 +312,58 @@ func (s *Server) git(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r2)
 }
 
-// MaxPush is the largest push the server takes (sent chunked by git).
-var MaxPush int64 = 4 << 30
+// MaxPush is the largest push the server takes. projectvault serve sets it
+// from PV_MAX_PUSH.
+var MaxPush int64 = DefaultMaxPush
+
+// DefaultMaxPush is MaxPush unless PV_MAX_PUSH says otherwise.
+const DefaultMaxPush int64 = 16 << 30
+
+// SpoolDir is where a push is stored while it is taken in; "" is the system's
+// temporary folder. projectvault serve puts it on the data volume, since a
+// push can be many GB.
+var SpoolDir string
+
+func tooLarge() string {
+	return fmt.Sprintf("push too large: the server takes up to %s (PV_MAX_PUSH in the server's settings)", sizeText(MaxPush))
+}
+
+func sizeText(n int64) string {
+	switch {
+	case n >= 1<<30 && n%(1<<30) == 0:
+		return fmt.Sprintf("%d GB", n>>30)
+	case n >= 1<<20:
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+// ParseSize reads a size such as 16G, 8192M, 500K or a number of bytes.
+func ParseSize(s string) (int64, error) {
+	t := strings.ToUpper(strings.TrimSpace(s))
+	t = strings.TrimSuffix(strings.TrimSuffix(t, "B"), "I")
+	mult := int64(1)
+	if t != "" {
+		switch t[len(t)-1] {
+		case 'K':
+			mult = 1 << 10
+		case 'M':
+			mult = 1 << 20
+		case 'G':
+			mult = 1 << 30
+		case 'T':
+			mult = 1 << 40
+		}
+		if mult > 1 {
+			t = t[:len(t)-1]
+		}
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+	if err != nil || n <= 0 || n > (1<<62)/mult {
+		return 0, fmt.Errorf("%q isn't a size (such as 16G or 8192M)", s)
+	}
+	return n * mult, nil
+}
 
 // ---- device sign-in
 

@@ -30,7 +30,21 @@ func serve(args []string) int {
 	name := fs.String("name", env("PV_PUBLISH_NAME", "pingpongshow"), "name on public commits and on the server's own commits")
 	email := fs.String("email", env("PV_PUBLISH_EMAIL", "238887038+pingpongshow@users.noreply.github.com"), "email on public commits and on the server's own commits")
 	share := fs.String("share", env("PV_SHARE_URL", ""), "where the projects folder is on the network share, such as smb://server/projectvault/projects")
+	maxPush := fs.String("max-push", env("PV_MAX_PUSH", ""), "largest push taken, such as 16G (default 16G)")
 	_ = fs.Parse(args)
+
+	if *maxPush != "" {
+		n, err := server.ParseSize(*maxPush)
+		if err != nil {
+			log.Fatal("PV_MAX_PUSH: ", err)
+		}
+		server.MaxPush = n
+	}
+	// Pushes are stored on the data volume while they are taken in, not in
+	// the container's own /tmp; left-overs from a stop part way are cleared.
+	server.SpoolDir = filepath.Join(*data, ".push-spool")
+	_ = os.RemoveAll(server.SpoolDir)
+	_ = os.MkdirAll(server.SpoolDir, 0o700)
 
 	projects := filepath.Join(*data, "projects")
 	if err := os.MkdirAll(projects, 0o775); err != nil {
