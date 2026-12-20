@@ -189,9 +189,13 @@ func ReadBase(r gitx.Repo) (Base, bool) {
 }
 
 // SetBase stores a project's base.
-// Nothing pushed from the new base yet, so the push mark is cleared.
+// Nothing has been pushed from a new base yet, so the push marks (the last
+// public commit pushed and the push heads) are cleared: a stale mark would make
+// Build treat the project as pushed before push heads were kept, and use each
+// commit's own rules.
 func SetBase(r gitx.Repo, b Base) error {
-	for k, v := range map[string]string{cfgBasePrivate: b.Private, cfgBasePublic: b.Public, cfgBaseSet: "true", cfgPushedPrivate: ""} {
+	for k, v := range map[string]string{cfgBasePrivate: b.Private, cfgBasePublic: b.Public, cfgBaseSet: "true",
+		cfgPushed: "", cfgPushedPrivate: ""} {
 		if v == "" {
 			_, _ = r.Run(nil, "config", "--unset-all", k)
 			continue

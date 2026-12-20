@@ -468,3 +468,42 @@ func TestExamplesAndDefaultRuleKeep(t *testing.T) {
 		t.Fatalf("finding %+v", fd)
 	}
 }
+
+// Moving to a fresh, empty GitHub repository: a file made private after it was
+// first committed must be in no commit there, even though the project was
+// published (to another repository) before.
+func TestLineUpAgainToEmptyRepo(t *testing.T) {
+	old := bare(t)
+	r := repo(t, filepath.Join(t.TempDir(), "p"))
+	put(t, r.Dir, "main.go", "package main\n")
+	put(t, r.Dir, "hw/board.txt", "old hardware\n")
+	put(t, r.Dir, RulesFile, rulesFor(old))
+	commit(t, r, "First")
+	put(t, r.Dir, "main.go", "package main\n// two\n")
+	commit(t, r, "Second")
+	if res, err := Publish(r, "p", Options{Who: who}); err != nil || !res.Pushed {
+		t.Fatalf("%+v %v", res, err)
+	}
+
+	fresh := bare(t)
+	put(t, r.Dir, RulesFile, strings.Replace(rulesFor(fresh), `"private/"]`, `"private/", "/hw/"]`, 1))
+	commit(t, r, "New repository, hardware private")
+	if kind, err := LineUpAgain(r, "p", ""); err != nil || kind != "new" {
+		t.Fatal(kind, err)
+	}
+	res, err := Publish(r, "p", Options{Who: who})
+	if err != nil || !res.Pushed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	g := gitx.Repo{Dir: fresh}
+	if out := run(t, g, "log", "--all", "--format=%h %s", "--", "hw"); out != "" {
+		t.Fatalf("hw/ is in commits on the new repository:\n%s", out)
+	}
+	if !strings.Contains(files(t, g, "main"), "main.go") {
+		t.Fatal("main.go missing")
+	}
+	// Publishing again changes nothing.
+	if res, err := Publish(r, "p", Options{Who: who, Dry: true}); err != nil || res.NewCommits != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
