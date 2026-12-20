@@ -68,6 +68,7 @@ type Finding struct {
 	Line   int    `json:"line"`
 	Kind   string `json:"kind"`
 	Commit string `json:"commit,omitempty"`
+	Key    string `json:"key,omitempty"` // what to put in .projectvault-allow to allow it
 }
 
 // PublishResult is what a publish did or would do.

@@ -557,7 +557,7 @@ func TestPublishOpenConfig(t *testing.T) {
 	e.srv.Publish = func(project string, dry bool) (any, error) {
 		res := PublishResult{GitHub: "https://github.invalid/x/" + project, Branch: "main", NewCommits: 2}
 		if !dry {
-			res.Findings = []Finding{{Path: "a.go", Line: 12, Kind: "access token"}}
+			res.Findings = []Finding{{Path: "a.go", Line: 12, Kind: "access token", Key: "abc123:access token"}}
 			return res, refusal{"the check found 1 thing"}
 		}
 		return res, nil
@@ -571,7 +571,7 @@ func TestPublishOpenConfig(t *testing.T) {
 	if ExitCode(err) != ExitRefused {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "a.go:12 access token") {
+	if !strings.Contains(out.String(), "a.go:12 access token") || !strings.Contains(out.String(), ".projectvault-allow: abc123:access token") {
 		t.Fatal(out.String())
 	}
 	// Inside a checkout the name is optional.

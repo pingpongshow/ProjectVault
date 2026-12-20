@@ -1094,6 +1094,9 @@ func (c *Client) Publish(name string, dry bool) (*PublishOutcome, error) {
 func (c *Client) printFindings(fs []Finding) {
 	for _, f := range fs {
 		c.say("  %s:%d %s", f.Path, f.Line, f.Kind)
+		if f.Key != "" {
+			c.say("    to allow it, add this line to .projectvault-allow: %s", f.Key)
+		}
 	}
 }
 
