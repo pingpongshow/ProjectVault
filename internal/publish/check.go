@@ -104,7 +104,7 @@ func (c *Checker) Check(from, to string) ([]Finding, error) {
 			path := string(parts[i+1])
 			blob := meta[3]
 			for _, pr := range pathRules {
-				if pr.re.MatchString(path) {
+				if pr.re.MatchString(path) && !(pr.kind == "secret file" && exampleFile.MatchString(path)) {
 					add(Finding{Path: path, Kind: pr.kind, Commit: commit, Key: blob + ":" + pr.kind})
 				}
 			}

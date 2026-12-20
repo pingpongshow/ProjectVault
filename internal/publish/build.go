@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/pingpongshow/projectvault/internal/gitx"
@@ -23,6 +24,10 @@ const (
 	cfgBasePublic  = "projectvault.basePublic"  // G0: public commit it continues from
 	cfgBaseSet     = "projectvault.baseSet"     // "true" once the base was decided
 	cfgPushed      = "projectvault.pushed"      // last public commit pushed to GitHub
+	// The private heads of each push since the base, in order (a list). The
+	// commits of one push are built with the rules at its head; commits not
+	// yet pushed with the rules at the current head.
+	cfgPushedPrivate = "projectvault.pushedPrivate"
 )
 
 // PublicRef is where the public history is kept in the project's repository.
@@ -42,6 +47,10 @@ type Builder struct {
 	trees  map[string]string   // private commit → filtered tree
 	index  string
 	defaul *Matcher
+
+	at   map[string]*Matcher // commit → the rules it is built with; missing: its own (old projects)
+	keep map[string]string   // path → "mode sha" on GitHub at the start
+	kept map[string]bool     // paths kept from GitHub
 }
 
 func (b *Builder) git() gitx.Repo { return b.Repo }
@@ -86,6 +95,10 @@ func (b *Builder) Tree(c string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	open := false
+	if am, ok := b.at[c]; ok {
+		m, open = am, true
+	}
 	out, err := b.Repo.Run(nil, "ls-tree", "-r", "-z", "--full-tree", c)
 	if err != nil {
 		return "", err
@@ -100,6 +113,12 @@ func (b *Builder) Tree(c string) (string, error) {
 			continue
 		}
 		if m.Private(string(path)) {
+			// Never delete from GitHub what a default rule alone would hide:
+			// keep GitHub's own copy, and say so.
+			if gh, ok := b.keep[string(path)]; ok && open && m.ByDefaultOnly(string(path)) {
+				fmt.Fprintf(&info, "%s\t%s\x00", gh, path)
+				b.kept[string(path)] = true
+			}
 			continue
 		}
 		f := strings.Fields(string(meta)) // mode type sha
@@ -170,10 +189,11 @@ func ReadBase(r gitx.Repo) (Base, bool) {
 }
 
 // SetBase stores a project's base.
+// Nothing pushed from the new base yet, so the push mark is cleared.
 func SetBase(r gitx.Repo, b Base) error {
-	for k, v := range map[string]string{cfgBasePrivate: b.Private, cfgBasePublic: b.Public, cfgBaseSet: "true"} {
+	for k, v := range map[string]string{cfgBasePrivate: b.Private, cfgBasePublic: b.Public, cfgBaseSet: "true", cfgPushedPrivate: ""} {
 		if v == "" {
-			_, _ = r.Run(nil, "config", "--unset", k)
+			_, _ = r.Run(nil, "config", "--unset-all", k)
 			continue
 		}
 		if err := r.SetConfig(k, v); err != nil {
@@ -186,25 +206,41 @@ func SetBase(r gitx.Repo, b Base) error {
 // Build computes the public history of branch from base and returns its tip
 // ("" if nothing is public). The same inputs always give the same commits.
 func Build(r gitx.Repo, who Identity, branch string, base Base) (string, error) {
+	out, err := build(r, who, branch, base)
+	return out.Public, err
+}
+
+// built is what build made.
+type built struct {
+	Public  string   // the public tip
+	Private string   // the private head it was built from
+	Kept    []string // paths kept as they are on GitHub
+}
+
+func build(r gitx.Repo, who Identity, branch string, base Base) (built, error) {
+	var res built
 	gitDir, err := r.Line("rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return "", err
+		return res, err
 	}
 	b := &Builder{Repo: r, Who: who, rules: map[string]*Matcher{}, trees: map[string]string{},
-		index: filepath.Join(gitDir, "projectvault-public.index")}
+		index: filepath.Join(gitDir, "projectvault-public.index"),
+		at:    map[string]*Matcher{}, keep: map[string]string{}, kept: map[string]bool{}}
 	defer os.Remove(b.index)
 
 	head, err := r.Resolve("refs/heads/" + branch)
 	if err != nil || head == "" {
-		return base.Public, err
+		res.Public = base.Public
+		return res, err
 	}
+	res.Private = head
 	rng := []string{"rev-list", "--first-parent", "--reverse", head}
 	if base.Private != "" {
 		rng = append(rng, "^"+base.Private)
 	}
 	list, err := r.Line(rng...)
 	if err != nil {
-		return "", err
+		return res, err
 	}
 	commits := strings.Fields(list)
 
@@ -212,22 +248,74 @@ func Build(r gitx.Repo, who Identity, branch string, base Base) (string, error) 
 	for _, c := range commits {
 		if blob, err := r.Line("rev-parse", "-q", "--verify", c+":"+RulesFile); err == nil && blob != "" {
 			if b.defaul, err = b.matcherAt(c); err != nil {
-				return "", err
+				return res, err
 			}
 			break
 		}
 	}
 
+	// Each push since the base was built with the rules at its own head, and
+	// what isn't pushed yet with the rules at the current head, so a path made
+	// private later never shows up in a commit that isn't public yet. A project
+	// pushed before this was known (pushed set, no push heads) keeps the old
+	// way: each commit with its own rules.
+	pushed := r.Config(cfgPushed)
+	heads := []string{}
+	if out, err := r.Line("config", "--get-all", cfgPushedPrivate); err == nil && out != "" {
+		heads = strings.Fields(out)
+	}
+	mode := "segments"
+	if pushed != "" && pushed != base.Public && len(heads) == 0 {
+		mode = "per-commit"
+	}
+	if mode == "segments" {
+		order := commits
+		if base.Private != "" {
+			order = append([]string{base.Private}, commits...)
+		}
+		i := 0
+		for _, h := range append(heads, head) {
+			m, err := b.matcherAt(h)
+			if err != nil {
+				return res, err
+			}
+			for i < len(order) {
+				c := order[i]
+				b.at[c] = m
+				i++
+				if c == h {
+					break
+				}
+			}
+		}
+		if base.Public != "" {
+			out, err := r.Run(nil, "ls-tree", "-r", "-z", "--full-tree", base.Public)
+			if err != nil {
+				return res, err
+			}
+			for _, ent := range bytes.Split(out, []byte{0}) {
+				meta, path, ok := bytes.Cut(ent, []byte{'\t'})
+				if !ok {
+					continue
+				}
+				if f := strings.Fields(string(meta)); len(f) == 3 {
+					b.keep[string(path)] = f[0] + " " + f[2]
+				}
+			}
+		}
+	}
+	rulesBlob, _ := r.Line("rev-parse", "-q", "--verify", head+":"+RulesFile)
+
 	prev := base.Public
 	prevTree := emptyTree
 	if prev != "" {
 		if prevTree, err = r.Line("rev-parse", prev+"^{tree}"); err != nil {
-			return "", fmt.Errorf("the public start %.10s isn't in this repository: %w", prev, err)
+			return res, fmt.Errorf("the public start %.10s isn't in this repository: %w", prev, err)
 		}
 	}
-	cache, err := loadCache(gitDir, base, who)
+	cache, err := loadCache(gitDir, base, who, fmt.Sprintf("%s %s %s", mode, strings.Join(heads, ","), rulesBlob))
 	if err != nil {
-		return "", err
+		return res, err
 	}
 	step := func(c, msg string) error {
 		if p, ok := cache.m[c]; ok {
@@ -258,23 +346,28 @@ func Build(r gitx.Repo, who Identity, branch string, base Base) (string, error) 
 	if base.Private != "" {
 		// Bring the public side in line with the start, if they differ.
 		if err := step(base.Private, LineUpMessage+"\n"); err != nil {
-			return "", err
+			return res, err
 		}
 	}
 	for _, c := range commits {
 		if err := step(c, ""); err != nil {
-			return "", err
+			return res, err
 		}
 	}
 	if err := cache.save(); err != nil {
-		return "", err
+		return res, err
 	}
 	if prev != "" {
 		if _, err := r.Run(nil, "update-ref", PublicRef(branch), prev); err != nil {
-			return "", err
+			return res, err
 		}
 	}
-	return prev, nil
+	res.Public = prev
+	for p := range b.kept {
+		res.Kept = append(res.Kept, p)
+	}
+	sort.Strings(res.Kept)
+	return res, nil
 }
 
 // cache maps private commits to public ones, so a publish doesn't recompute the
@@ -286,9 +379,9 @@ type cache struct {
 	new  []string
 }
 
-func loadCache(gitDir string, base Base, who Identity) (*cache, error) {
+func loadCache(gitDir string, base Base, who Identity, rules string) (*cache, error) {
 	c := &cache{path: filepath.Join(gitDir, "projectvault-public.map"), m: map[string]string{},
-		key: fmt.Sprintf("v1 %s %s %s <%s>", base.Private, base.Public, who.Name, who.Email)}
+		key: fmt.Sprintf("v2 %s %s %s <%s> %s", base.Private, base.Public, who.Name, who.Email, rules)}
 	f, err := os.Open(c.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil

@@ -419,7 +419,50 @@ func (v *Vault) KeepAsBranch(id string) (string, error) {
 
 // End closes a checkout without taking its work in. Anything it handed back
 // stays under its ref.
-func (v *Vault) End(id string) error {
+// End closes a checkout without a return. Work it handed back that isn't in
+// the project yet is kept first, as a returned/ branch, so nothing is lost; the
+// branch's name is returned ("" if there was nothing to keep).
+func (v *Vault) End(id string) (string, error) {
+	var co store.Checkout
+	found := false
+	v.Store.View(func(st *store.State) {
+		if c := st.FindCheckout(id); c != nil {
+			co, found = *c, true
+		}
+	})
+	if !found {
+		return "", ErrNoCheck
+	}
+	if co.State == store.Returned {
+		return "", ErrReturned
+	}
+	branch := co.Branch
+	if branch == "" {
+		r, err := v.Repo(co.Project)
+		if err != nil {
+			return "", err
+		}
+		tip, err := r.Resolve(CheckoutRef(id))
+		if err != nil {
+			return "", err
+		}
+		if tip != "" {
+			head, _ := r.Head()
+			in := false
+			if head != "" {
+				in, _ = r.IsAncestor(tip, head)
+			}
+			if !in {
+				if branch, err = v.KeepAsBranch(id); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	return branch, v.end(id)
+}
+
+func (v *Vault) end(id string) error {
 	return v.Store.Update(func(st *store.State) error {
 		c := st.FindCheckout(id)
 		if c == nil {

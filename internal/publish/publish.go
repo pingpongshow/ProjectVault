@@ -21,6 +21,7 @@ type Result struct {
 	Findings   []Finding `json:"findings"`
 	Base       string    `json:"base"` // same · lined-up · new · unset
 	Note       string    `json:"note,omitempty"`
+	Warnings   []string  `json:"warnings,omitempty"`
 }
 
 // Refusal is a publish that was stopped for a reason the owner must look at.
@@ -120,6 +121,48 @@ func LineUp(r gitx.Repo, project, token string, force bool) (string, error) {
 	return "lined-up", SetBase(r, Base{Private: head, Public: tip})
 }
 
+// LineUpAgain moves the start of the public history to the project's head:
+// GitHub's copy is brought in line with it by the next publish. It is for a
+// project whose rules changed before anything (more) was published, and only
+// works while GitHub is where this project left it.
+func LineUpAgain(r gitx.Repo, project, token string) (string, error) {
+	base, set := ReadBase(r)
+	if !set {
+		return LineUp(r, project, token, true)
+	}
+	privateBranch := branchOf(r)
+	rules, err := rulesAtHead(r, privateBranch)
+	if err != nil {
+		return "", err
+	}
+	url := rules.Public.GitHub
+	if url == "" {
+		return "", &Refusal{Reason: "No GitHub address: set github in " + RulesFile}
+	}
+	rr := remote(r, url, token)
+	tip, err := remoteHead(rr, url, rules.Public.Branch)
+	if err != nil {
+		return "", err
+	}
+	if tip != base.Public && tip != r.Config(cfgPushed) {
+		return "", &Refusal{Reason: "GitHub has commits that didn't come from here, so " + project + " can't be lined up again from this page."}
+	}
+	head, err := r.Resolve("refs/heads/" + privateBranch)
+	if err != nil {
+		return "", err
+	}
+	if head == "" {
+		return "", errors.New("the project has no commits")
+	}
+	if tip == "" {
+		return "new", SetBase(r, Base{})
+	}
+	if err := fetchRemote(rr, url, rules.Public.Branch); err != nil {
+		return "", err
+	}
+	return "lined-up", SetBase(r, Base{Private: head, Public: tip})
+}
+
 func branchOf(r gitx.Repo) string {
 	b, err := r.Line("symbolic-ref", "--short", "HEAD")
 	if err != nil || b == "" {
@@ -158,11 +201,15 @@ func Publish(r gitx.Repo, project string, o Options) (*Result, error) {
 			res.Base = "lined-up"
 		}
 	}
-	head, err := Build(r, o.Who, branch, base)
+	out, err := build(r, o.Who, branch, base)
 	if err != nil {
 		return res, err
 	}
+	head := out.Public
 	res.PublicHead = head
+	for _, p := range out.Kept {
+		res.Warnings = append(res.Warnings, p+" is on GitHub but a default rule hides it: kept as GitHub has it. Add \"!/"+p+"\" to the rules to publish it, or a never rule to remove it.")
+	}
 
 	rr := remote(r, res.GitHub, o.Token)
 	gh, err := remoteHead(rr, res.GitHub, res.Branch)
@@ -234,7 +281,11 @@ func Publish(r gitx.Repo, project string, o Options) (*Result, error) {
 		return res, fmt.Errorf("push to GitHub failed: %w", err)
 	}
 	res.Pushed = true
-	return res, r.SetConfig(cfgPushed, head)
+	if err := r.SetConfig(cfgPushed, head); err != nil {
+		return res, err
+	}
+	_, err = r.Run(nil, "config", "--add", cfgPushedPrivate, out.Private)
+	return res, err
 }
 
 // FilteredTree returns a commit's tree without the private paths, by the rules

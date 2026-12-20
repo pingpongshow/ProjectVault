@@ -53,7 +53,7 @@ func TestModel(t *testing.T) {
 	if b := find(items, "beta"); b.Label != "beta — conflict" {
 		t.Fatal(b.Label)
 	}
-	if g := find(items, "gone"); len(g.Children) != 2 || !g.Children[0].Disabled {
+	if g := find(items, "gone"); len(g.Children) != 3 || !g.Children[0].Disabled || g.Children[1].Action.Kind != DoEnd {
 		t.Fatal(g.Children)
 	}
 	co := find(items, "Check out")
@@ -191,5 +191,31 @@ func TestInstallCLI(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no install item")
+	}
+}
+
+func TestMissingFolderOffersEnd(t *testing.T) {
+	o := &client.Overview{Server: "s", Mine: []client.Mine{{Project: "marquee", Checkout: "c1", Folder: "/gone", Missing: true}}}
+	items := Model(o, nil, false, nil)
+	var co *Item
+	for i := range items {
+		if strings.HasPrefix(items[i].Label, "marquee") {
+			co = &items[i]
+		}
+	}
+	if co == nil {
+		t.Fatal("no checkout item")
+	}
+	found := false
+	for _, c := range co.Children {
+		if c.Action != nil && c.Action.Kind == DoEnd && c.Action.Project == "marquee" {
+			found = true
+		}
+		if c.Action != nil && (c.Action.Kind == DoReturn || c.Action.Kind == DoFolder) {
+			t.Fatal("offers", c.Label, "for a missing folder")
+		}
+	}
+	if !found {
+		t.Fatal("no End item")
 	}
 }

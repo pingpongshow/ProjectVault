@@ -52,7 +52,7 @@ Checkout = {
 | `POST /api/projects/{name}/checkouts` `{"folder":"/abs/path"}` | `201 {"checkout":Checkout,"others":[Checkout],"git_url":"/git/geoboom","ref":"refs/projectvault/checkouts/<id>"}` |
 | `GET /api/checkouts/{id}` | `Checkout` plus `"ref"`, `"server_ahead"` (commits on the server's main that this checkout's base lacks), `"server_edits"` (uncommitted server paths), `"others"` (other open checkouts) |
 | `POST /api/checkouts/{id}/return` | `200 {"state":"returned","head":"<sha>","merged":bool}` · `409 {"state":"conflict","head":"<server main>","conflicts":["paths"]}` (no `code` field) · 409 `returned` · 400 `nothing_handed` · 404 |
-| `POST /api/checkouts/{id}/end` | `200 {"state":"ended"}` — closes it without merging; anything handed back stays under its ref · 409 `returned` |
+| `POST /api/checkouts/{id}/end` | `200 {"state":"ended","branch":"returned/…"}` — closes it without merging. Work it handed back that isn't in the project yet is kept as that branch (`branch` is empty if there was none) · 409 `returned` |
 
 Starting a checkout saves the server's uncommitted edits as a commit first; `base`
 is the server's `main` after that. Several checkouts of one project may be open.

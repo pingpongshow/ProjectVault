@@ -28,8 +28,13 @@ type Rules struct {
 }
 
 // AlwaysNever is applied before a project's own rules. A project can bring a
-// file back with "!name" (such as "!.env.example").
-var AlwaysNever = []string{".env", ".env.*", "*.key", "id_rsa", "id_rsa.*", "id_ed25519", "id_ed25519.*", "id_ecdsa", "id_ecdsa.*"}
+// file back with "!name". Examples and templates (.env.example) are public
+// unless a project's own rules say otherwise.
+var AlwaysNever = []string{".env", ".env.*", "*.key", "id_rsa", "id_rsa.*", "id_ed25519", "id_ed25519.*", "id_ecdsa", "id_ecdsa.*",
+	"!*.example", "!*.sample", "!*.template"}
+
+// exampleFile is a file name that holds defaults, not secrets.
+var exampleFile = regexp.MustCompile(`(?i)\.(example|sample|template)$`)
 
 // ParseRules reads RulesFile's text.
 func ParseRules(b []byte) (*Rules, error) {
@@ -47,7 +52,8 @@ func ParseRules(b []byte) (*Rules, error) {
 
 // Matcher decides which paths never go public.
 type Matcher struct {
-	pats []pattern
+	pats  []pattern
+	owner *Matcher // the project's own rules alone
 }
 
 type pattern struct {
@@ -58,13 +64,25 @@ type pattern struct {
 
 // NewMatcher compiles gitignore-style patterns: AlwaysNever, then the given ones.
 func NewMatcher(never []string) *Matcher {
+	m := compileAll(append(append([]string{}, AlwaysNever...), never...))
+	m.owner = compileAll(never)
+	return m
+}
+
+func compileAll(pats []string) *Matcher {
 	m := &Matcher{}
-	for _, p := range append(append([]string{}, AlwaysNever...), never...) {
+	for _, p := range pats {
 		if pat, ok := compile(p); ok {
 			m.pats = append(m.pats, pat)
 		}
 	}
 	return m
+}
+
+// ByDefaultOnly reports whether path is private only because of AlwaysNever,
+// not because of the project's own rules.
+func (m *Matcher) ByDefaultOnly(path string) bool {
+	return m.owner != nil && m.Private(path) && !m.owner.Private(path) && path != RulesFile && path != AllowFile
 }
 
 func compile(p string) (pattern, bool) {

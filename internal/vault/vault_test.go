@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pingpongshow/projectvault/internal/gitx"
@@ -257,7 +258,7 @@ func TestKeepAsBranchAndEnd(t *testing.T) {
 	if b2 == b {
 		t.Fatal("branch name reused")
 	}
-	if err := v.End(co.ID); err != nil {
+	if _, err := v.End(co.ID); err != nil {
 		t.Fatal(err)
 	}
 	if h, _ := r.Resolve(CheckoutRef(co.ID)); h == "" {
@@ -303,4 +304,29 @@ func TestFinishImportRefusesNonEmpty(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	_ = srv
+}
+
+func TestEndKeepsUnreturnedWork(t *testing.T) {
+	v, _ := setup(t)
+	co, _, _ := v.Checkout("demo", "d1", "Mac mini", "")
+	c := clone(t, v, "demo")
+	write(t, c.Dir, "y.txt", "y\n")
+	commitAll(t, c, "y")
+	hand(t, c, co.ID)
+	b, err := v.End(co.ID)
+	if err != nil || !strings.HasPrefix(b, "returned/") {
+		t.Fatalf("%q %v", b, err)
+	}
+	r, _ := v.Repo("demo")
+	if must(t, r, "show", b+":y.txt") != "y" {
+		t.Fatal("work not kept")
+	}
+	// Nothing handed back: nothing to keep.
+	co2, _, _ := v.Checkout("demo", "d1", "Mac mini", "")
+	if b, err := v.End(co2.ID); err != nil || b != "" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if _, err := v.End(co2.ID); err != nil {
+		t.Fatal("ending twice:", err)
+	}
 }

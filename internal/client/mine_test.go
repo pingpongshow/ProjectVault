@@ -74,3 +74,42 @@ func TestLookAndCheckouts(t *testing.T) {
 		t.Fatalf("%+v", o.Mine)
 	}
 }
+
+func TestEndMissingFolder(t *testing.T) {
+	e := newEnv(t)
+	e.project(t, "alpha")
+	mac, out := e.computer(t, "MacBook")
+	co := checkout(t, mac, "alpha")
+
+	// Still here: refused.
+	if _, err := mac.End("alpha"); ExitCode(err) != ExitRefused {
+		t.Fatalf("folder present: %v", err)
+	}
+	// Some work reached the server (handed back), then the folder was deleted.
+	write(t, co.Dir, "lost.txt", "keep me\n")
+	g := gitRun{dir: co.Dir}
+	g.run("add", "-A")
+	g.run("commit", "-q", "-m", "work")
+	tok, _ := mac.Tokens.Get(e.hs.URL)
+	if _, err := (gitRun{dir: co.Dir, token: tok}).run("push", "-q", e.hs.URL+"/git/alpha", "HEAD:"+co.Ref); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(co.Dir)
+
+	ended, err := mac.End("alpha")
+	if err != nil || len(ended) != 1 || !strings.HasPrefix(ended[0].Branch, "returned/") {
+		t.Fatalf("%+v %v", ended, err)
+	}
+	if !strings.Contains(out.String(), ended[0].Branch) {
+		t.Fatal(out.String())
+	}
+	if got := git(t, filepath.Join(e.v.Root, "alpha"), "show", ended[0].Branch+":lost.txt"); got != "keep me" {
+		t.Fatal("work not kept:", got)
+	}
+	if o, _ := mac.Look(); len(o.Mine) != 0 {
+		t.Fatalf("still listed: %+v", o.Mine)
+	}
+	if _, err := mac.End("alpha"); err == nil {
+		t.Fatal("nothing left to end, but no error")
+	}
+}

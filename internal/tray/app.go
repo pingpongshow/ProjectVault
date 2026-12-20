@@ -224,6 +224,19 @@ func (a *app) do(act Action) {
 			msg += " Add " + filepath.Dir(p) + " to your PATH."
 		}
 		a.notify("Command-line tool installed", msg)
+	case DoEnd:
+		ended, err := a.c.End(act.Project)
+		if err != nil {
+			a.fail("Couldn't end "+act.Project, err)
+			return
+		}
+		msg := "Nothing was handed back from it."
+		for _, e := range ended {
+			if e.Branch != "" {
+				msg = "Its work is kept on the server as branch " + e.Branch + "."
+			}
+		}
+		a.notify("Ended "+act.Project, msg)
 	case DoCheckout:
 		res, err := a.c.Checkout(act.Project, "")
 		if err != nil {

@@ -46,6 +46,7 @@ projectvault checkout <name> [dir]        # to ~/ProjectVault/<name> unless set 
 projectvault status
 projectvault sync                         # take the server's changes in
 projectvault return [-m msg] [--keep]     # hand the work back; the local copy is removed
+projectvault end <name>                   # a checkout whose folder was deleted: its work stays on the server
 projectvault publish [name] [--dry-run]
 projectvault open [name]
 projectvault config [key [value]]         # server, device, folder
@@ -95,8 +96,17 @@ branch = "main"
 never = ["PLAN.md", "planning/", "private/", "notes/"]
 ```
 
-Paths are in `.gitignore` style. `.env`, `*.key` and SSH keys are always left out;
-`!name` brings one back. The API is in [docs/api.md](docs/api.md).
+Paths are in `.gitignore` style. `.env`, `*.key` and SSH keys are always left out,
+but examples (`.env.example`, `*.sample`, `*.template`) are public; `!name` brings
+any file back. A file already on GitHub that only these defaults would hide is
+kept as GitHub has it, with a warning: decide with a rule of your own.
+
+New rules apply to every commit not yet on GitHub, so a path made private later
+never appears in the public history. What GitHub already has stays as it is. While
+GitHub has nothing that didn't come from here, **Line up again** on the Public page
+starts the public history over from the project as it is now.
+
+The API is in [docs/api.md](docs/api.md).
 
 ## Build
 

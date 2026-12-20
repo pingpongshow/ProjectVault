@@ -327,3 +327,134 @@ func TestPlanningMarkerAndMessage(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A path made private after the import, in a commit not yet on GitHub,
+// must not appear in any public commit.
+func TestNewestRulesForUnpublished(t *testing.T) {
+	gh := bare(t)
+	r := repo(t, filepath.Join(t.TempDir(), "p"))
+	put(t, r.Dir, "main.go", "package main\n")
+	put(t, r.Dir, "notes.txt", "public notes\n")
+	commit(t, r, "Public work")
+	run(t, r, "push", "-q", gh, "main")
+
+	put(t, r.Dir, "samples/voice.wav", "copyrighted\n")
+	put(t, r.Dir, "main.go", "package main\n// changed\n")
+	commit(t, r, "Work not yet committed")
+	put(t, r.Dir, RulesFile, rulesFor(gh))
+	commit(t, r, "Private files into history")
+	if res, err := Publish(r, "p", Options{Who: who, Dry: true}); err != nil || res.Base != "same" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	// Only later is it made private.
+	put(t, r.Dir, RulesFile, strings.Replace(rulesFor(gh), `"private/"]`, `"private/", "/samples/"]`, 1))
+	commit(t, r, "Public rules changed")
+
+	res, err := Publish(r, "p", Options{Who: who})
+	if err != nil || !res.Pushed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	g := gitx.Repo{Dir: gh}
+	if out := run(t, g, "log", "--all", "--format=%h", "--", "samples"); out != "" {
+		t.Fatalf("samples went public in %s", out)
+	}
+
+	// Once pushed, history stays: hiding notes.txt now removes it in a new
+	// commit, and the push is still a fast-forward.
+	pushed := run(t, g, "rev-parse", "main")
+	put(t, r.Dir, RulesFile, strings.Replace(rulesFor(gh), `"private/"]`, `"private/", "/samples/", "/notes.txt"]`, 1))
+	commit(t, r, "Notes private too")
+	if res, err = Publish(r, "p", Options{Who: who}); err != nil || !res.Pushed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if ok, _ := g.IsAncestor(pushed, run(t, g, "rev-parse", "main")); !ok {
+		t.Fatal("not a fast-forward")
+	}
+	if strings.Contains(files(t, g, "main"), "notes.txt") || !strings.Contains(files(t, g, pushed), "notes.txt") {
+		t.Fatal("notes.txt: removed only from now on")
+	}
+	if out := run(t, g, "log", "--all", "--format=%h", "--", "samples"); out != "" {
+		t.Fatalf("samples went public in %s", out)
+	}
+}
+
+func TestLineUpAgain(t *testing.T) {
+	gh := bare(t)
+	r := repo(t, filepath.Join(t.TempDir(), "p"))
+	put(t, r.Dir, "a.txt", "one\n")
+	commit(t, r, "Public work")
+	run(t, r, "push", "-q", gh, "main")
+	ghTip := run(t, r, "rev-parse", "HEAD")
+	put(t, r.Dir, RulesFile, rulesFor(gh))
+	put(t, r.Dir, "a.txt", "two\n")
+	commit(t, r, "Import")
+	if _, err := Publish(r, "p", Options{Who: who, Dry: true}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, r.Dir, "b.txt", "b\n")
+	head := commit(t, r, "More")
+
+	kind, err := LineUpAgain(r, "p", "")
+	if err != nil || kind != "lined-up" {
+		t.Fatal(kind, err)
+	}
+	if b, _ := ReadBase(r); b.Private != head || b.Public != ghTip {
+		t.Fatalf("base %+v", b)
+	}
+	res, err := Publish(r, "p", Options{Who: who})
+	if err != nil || !res.Pushed || res.NewCommits != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	g := gitx.Repo{Dir: gh}
+	if run(t, g, "log", "-1", "--format=%s", "main") != LineUpMessage || run(t, g, "show", "main:a.txt") != "two" {
+		t.Fatal("not lined up")
+	}
+	// Again after a push: fine while GitHub is where we left it.
+	if _, err := LineUpAgain(r, "p", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Not once GitHub has moved on its own.
+	other := repo(t, filepath.Join(t.TempDir(), "o"))
+	run(t, other, "pull", "-q", gh, "main")
+	put(t, other.Dir, "c.txt", "c\n")
+	commit(t, other, "Elsewhere")
+	run(t, other, "push", "-q", gh, "HEAD:main")
+	var ref *Refusal
+	if _, err := LineUpAgain(r, "p", ""); !errors.As(err, &ref) {
+		t.Fatal("expected refusal, got", err)
+	}
+}
+
+// .env.example is public, and a .env already on GitHub
+// is kept as GitHub has it, with a warning, never deleted by a default rule.
+func TestExamplesAndDefaultRuleKeep(t *testing.T) {
+	gh := bare(t)
+	r := repo(t, filepath.Join(t.TempDir(), "p"))
+	put(t, r.Dir, "deploy/.env.example", "PORT=8080\n")
+	put(t, r.Dir, "old/.env", "DEBUG=1\n")
+	commit(t, r, "Public work")
+	run(t, r, "push", "-q", gh, "main")
+	put(t, r.Dir, RulesFile, rulesFor(gh))
+	put(t, r.Dir, "old/.env", "DEBUG=1\nTOKEN=real-secret\n")
+	put(t, r.Dir, "server/.env.sample", "HOST=localhost\n")
+	commit(t, r, "Import")
+
+	res, err := Publish(r, "p", Options{Who: who})
+	if err != nil || !res.Pushed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	g := gitx.Repo{Dir: gh}
+	f := files(t, g, "main")
+	if !strings.Contains(f, "deploy/.env.example") || !strings.Contains(f, "server/.env.sample") {
+		t.Fatal("examples dropped:", f)
+	}
+	if run(t, g, "show", "main:old/.env") != "DEBUG=1" {
+		t.Fatal("GitHub's .env changed or deleted")
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "old/.env") {
+		t.Fatalf("warnings %q", res.Warnings)
+	}
+	for _, fd := range res.Findings {
+		t.Fatalf("finding %+v", fd)
+	}
+}

@@ -553,11 +553,12 @@ func (s *Server) apiPublish(w http.ResponseWriter, r *http.Request, d *store.Dev
 }
 
 func (s *Server) apiEnd(w http.ResponseWriter, r *http.Request, d *store.Device) {
-	if err := s.V.End(r.PathValue("id")); err != nil {
+	branch, err := s.V.End(r.PathValue("id"))
+	if err != nil {
 		failErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"state": "ended"})
+	writeJSON(w, http.StatusOK, map[string]string{"state": "ended", "branch": branch})
 }
 
 func (s *Server) apiImport(w http.ResponseWriter, r *http.Request, d *store.Device) {

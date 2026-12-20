@@ -11,6 +11,14 @@
     <pre class="code">{{.DiffStat}}</pre>
     <form method="post" action="/p/{{esc $.Project}}/public/lineup" data-confirm="Line up GitHub with this project? The next publish adds one commit with these changes."><button>Line up with GitHub</button></form>
   {{end}}
+  {{if .Result}}{{range .Result.Warnings}}<p class="warn">{{.}}</p>{{end}}{{end}}
+  {{if and .BaseSet (not .Differs)}}
+    <details>
+      <summary>Line up again</summary>
+      <p class="muted">Starts the public history over from this project as it is now: the next publish adds one commit that brings GitHub in line, with the current rules. Only while GitHub has nothing that didn't come from here.</p>
+      <form method="post" action="/p/{{esc $.Project}}/public/lineup-again" data-confirm="Line up again? The next publish brings GitHub in line with the project as it is now."><button>Line up again</button></form>
+    </details>
+  {{end}}
   {{if .Result}}{{if .Result.Findings}}
   <table class="list">
   <thead><tr><th>Where</th><th>What</th><th>Commit</th><th></th></tr></thead>
@@ -30,7 +38,7 @@
 
 <section class="box">
   <h2>Public rules</h2>
-  <p class="muted">Paths that never go public, in <code>.gitignore</code> style. Always private as well: <code>.projectvault.toml</code>, <code>.env</code>, <code>*.key</code>, SSH keys. Rules count from the commit they're saved in; what's already on GitHub stays in its history.</p>
+  <p class="muted">Paths that never go public, in <code>.gitignore</code> style. Always private as well: <code>.projectvault.toml</code>, <code>.env</code>, <code>*.key</code>, SSH keys. New rules apply to everything not yet on GitHub; what's already on GitHub stays in its history. <code>.env.example</code>-style files are public unless a rule says otherwise.</p>
   <form method="post" action="/p/{{esc $.Project}}/public/rules" class="stack">
     <textarea name="rules" rows="10" spellcheck="false">{{.Rules}}</textarea>
     <button>Save rules</button>

@@ -2,6 +2,7 @@ package client
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -132,4 +133,57 @@ func (c *Client) In(dir string) *Client {
 	n := *c
 	n.Dir = dir
 	return &n
+}
+
+// Ended is one checkout that End closed.
+type Ended struct {
+	Project  string `json:"project"`
+	Checkout string `json:"checkout"`
+	Folder   string `json:"folder"`
+	Branch   string `json:"branch,omitempty"` // where its handed-back work was kept
+}
+
+// End closes this computer's checkouts of a project whose folder is gone, as
+// when a folder was deleted without a return. Work the server has from them is
+// kept as a returned/ branch. A checkout whose folder is still here is left
+// alone: return it, or delete the folder first.
+func (c *Client) End(name string) ([]Ended, error) {
+	o, err := c.Look()
+	if err != nil {
+		return nil, err
+	}
+	server, tok, err := c.auth("")
+	if err != nil {
+		return nil, err
+	}
+	out := []Ended{}
+	here := 0
+	for _, m := range o.Mine {
+		if m.Project != name {
+			continue
+		}
+		if !m.Missing {
+			here++
+			continue
+		}
+		var ans struct {
+			Branch string `json:"branch"`
+		}
+		if err := c.do(server, tok, "POST", "/api/checkouts/"+url.PathEscape(m.Checkout)+"/end", nil, &ans); err != nil {
+			return out, err
+		}
+		out = append(out, Ended{Project: m.Project, Checkout: m.Checkout, Folder: m.Folder, Branch: ans.Branch})
+		if ans.Branch != "" {
+			c.say("Ended %s (%s). Its work is kept on the server as branch %s.", m.Project, tilde(m.Folder), ans.Branch)
+		} else {
+			c.say("Ended %s (%s). It had nothing to hand back.", m.Project, tilde(m.Folder))
+		}
+	}
+	if len(out) == 0 {
+		if here > 0 {
+			return out, refused(out, "%s is checked out here and its folder is still there: return it with projectvault return in that folder", name)
+		}
+		return out, fmt.Errorf("%s isn't checked out on this computer", name)
+	}
+	return out, nil
 }

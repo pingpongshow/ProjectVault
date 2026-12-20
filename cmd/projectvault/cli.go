@@ -24,6 +24,7 @@ const usage = `projectvault: work on ProjectVault projects on this computer.
   projectvault status                              where this checkout stands
   projectvault sync                                take in the server's changes
   projectvault return [-m msg] [--keep]            hand the work back (removes the folder unless --keep)
+  projectvault end <name>                          end a checkout whose folder is gone (its work is kept on the server)
   projectvault publish [name] [--dry-run]          publish to GitHub
   projectvault import <folder|zip> [--name N] [--git-dir DIR] [--unsure private|leave] [--dry-run]
           [--never PATTERN ...] [--github URL]
@@ -95,6 +96,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		each = fs.Bool("each", false, "import every folder and .zip inside the folder given")
 		fs.Var((*listFlag)(&never), "never", "a never-public rule (gitignore pattern); may be repeated")
 		github = fs.String("github", "", "the public GitHub repository, if the history doesn't name it")
+	case "end":
 	case "list", "checkout", "checkouts", "status", "sync", "open", "config":
 	default:
 		fmt.Fprintf(stderr, "projectvault: unknown command %q\n\n%s", cmd, usage)
@@ -107,8 +109,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return client.ExitError
 	}
-	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2, "import": 1}[cmd]
-	min := map[string]int{"login": 1, "checkout": 1, "import": 1}[cmd]
+	max := map[string]int{"login": 1, "list": 0, "checkouts": 0, "checkout": 2, "status": 0, "sync": 0, "return": 0, "publish": 1, "open": 1, "config": 2, "import": 1, "end": 1}[cmd]
+	min := map[string]int{"login": 1, "checkout": 1, "import": 1, "end": 1}[cmd]
 	if len(pos) < min || len(pos) > max {
 		fmt.Fprintf(stderr, "projectvault %s: wrong number of arguments\n\n%s", cmd, usage)
 		return client.ExitError
@@ -145,6 +147,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		res, err = c.Return(*msg, *keep)
 	case "publish":
 		res, err = c.Publish(arg(0), *dry)
+	case "end":
+		res, err = c.End(arg(0))
 	case "open":
 		res, err = c.OpenPage(arg(0))
 	case "import":

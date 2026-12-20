@@ -694,11 +694,16 @@ func (s *Server) checkoutPost(w http.ResponseWriter, r *http.Request) {
 		}
 		back(w, r, to, "Kept as branch "+b+".")
 	case "end":
-		if err := s.V.End(id); err != nil {
+		branch, err := s.V.End(id)
+		if err != nil {
 			back(w, r, to, err.Error())
 			return
 		}
-		back(w, r, to, "Ended. Anything it handed back stays here.")
+		if branch != "" {
+			back(w, r, to, "Ended. Its work is kept as branch "+branch+".")
+			return
+		}
+		back(w, r, to, "Ended. It had nothing to hand back that isn't here already.")
 	default:
 		http.NotFound(w, r)
 	}
@@ -717,6 +722,7 @@ type publicData struct {
 	Differs  bool
 	DiffStat string
 	HasToken bool
+	BaseSet  bool // "Line up again" is offered
 }
 
 // PublishOptions gives the options of a publish; set by main.
@@ -755,6 +761,7 @@ func (s *Server) publicData(repo gitx.Repo, check bool) *publicData {
 		}
 	}
 	base, set := publish.ReadBase(repo)
+	d.BaseSet = set
 	switch {
 	case !set:
 		d.Base = "Not decided yet: the first publish looks at GitHub."
@@ -841,6 +848,17 @@ func (s *Server) publicPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		back(w, r, to+"?check=1", "Lined up ("+kind+").")
+	case "lineup-again":
+		tok := ""
+		s.Store.View(func(st *store.State) { tok = st.GitHubToken })
+		release := s.V.Lock(name)
+		kind, err := publish.LineUpAgain(repo, name, tok)
+		release()
+		if err != nil {
+			back(w, r, to, err.Error())
+			return
+		}
+		back(w, r, to+"?check=1", "Lined up again ("+kind+"): the next publish brings GitHub in line with the project as it is now.")
 	case "publish":
 		if s.Publish == nil {
 			back(w, r, to, "Publishing is not set up.")

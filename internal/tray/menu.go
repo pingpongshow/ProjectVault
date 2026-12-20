@@ -21,6 +21,7 @@ const (
 	DoRefresh  = "refresh"
 	DoLogin    = "login" // start at login on/off
 	DoCLI      = "cli"   // link the command-line tool
+	DoEnd      = "end"   // end a checkout whose folder is gone
 	DoQuit     = "quit"
 )
 
@@ -105,7 +106,10 @@ func checkoutItem(m client.Mine) Item {
 				Tooltip: "A terminal in this folder, running claude"},
 		)
 	} else {
-		it.Children = append(it.Children, Item{Label: "The folder isn't here any more; end it on the web page", Disabled: true})
+		it.Children = append(it.Children,
+			Item{Label: "The folder isn't here any more", Disabled: true},
+			Item{Label: "End", Action: &Action{Kind: DoEnd, Project: m.Project},
+				Tooltip: "Close this checkout; work the server has from it is kept as a branch"})
 	}
 	it.Children = append(it.Children, Item{Label: "Open web page", Action: &Action{Kind: DoPage, Project: m.Project}})
 	return it
