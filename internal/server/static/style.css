@@ -25,7 +25,7 @@ table.list th { font-weight:500; color:var(--muted); font-size:.9em; }
 td.num { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; } .nowrap { white-space:nowrap; }
 tr.private td, li.private { background:var(--private); }
 div.chips { display:flex; gap:.3rem; flex-wrap:wrap; }
-.chip { display:inline-block; font-size:.8em; padding:.05rem .5rem; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
+.chip { white-space:nowrap; display:inline-block; font-size:.8em; padding:.05rem .5rem; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
 .chip.warn { color:var(--warn); border-color:var(--warn); } .chip.bad { color:var(--bad); border-color:var(--bad); }
 .chip.good { color:var(--good); border-color:var(--good); }
 .chip.status-paused { color:var(--warn); } .chip.status-idea { color:#7a4fc9; } .chip.status-archived { color:var(--muted); background:var(--line); }

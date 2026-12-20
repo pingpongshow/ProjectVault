@@ -97,7 +97,7 @@ func highlight(name, text string) template.HTML {
 		} else {
 			inBlock = l.line1(&b, strings.TrimSuffix(ln, "\r"), inBlock)
 		}
-		b.WriteString("</span>\n")
+		b.WriteString("</span>")
 	}
 	return template.HTML(b.String())
 }

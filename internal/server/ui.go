@@ -204,11 +204,17 @@ func (s *Server) owner(h http.HandlerFunc) http.HandlerFunc {
 
 func back(w http.ResponseWriter, r *http.Request, to, flash string) {
 	if flash != "" {
+		to, frag, _ := strings.Cut(to, "#")
 		sep := "?"
 		if strings.Contains(to, "?") {
 			sep = "&"
 		}
 		to += sep + "flash=" + url.QueryEscape(flash)
+		if frag != "" {
+			to += "#" + frag
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
