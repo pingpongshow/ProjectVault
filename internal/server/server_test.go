@@ -220,6 +220,32 @@ func TestUIAuthAndPages(t *testing.T) {
 	get("/p/demo/checkouts", 200, "Not checked out anywhere")
 	get("/p/demo/work", 200, "projectvault checkout demo")
 	get("/settings", 200, "MacBook")
+	// Comments: written on the project page, shown there and in the list.
+	get("/p/demo", 200, `id="comments"`)
+	get("/", 200, "Add a comment")
+	post("/p/demo/comments", url.Values{"text": {"Needs a <b>new</b> case\nsecond line"}}, e.ts.URL)
+	post("/p/demo/comments", url.Values{"text": {"   "}}, "") // empty: refused
+	if resp := post("/p/demo/comments", url.Values{"text": {"evil"}}, "http://elsewhere.example"); resp.StatusCode != 403 {
+		t.Fatal("cross-site comment", resp.StatusCode)
+	}
+	if cs := e.srv.Store.Comments("demo"); len(cs) != 1 {
+		t.Fatalf("comments: %+v", cs)
+	}
+	get("/p/demo", 200, "Needs a &lt;b&gt;new&lt;/b&gt; case\nsecond line")
+	get("/", 200, "Needs a &lt;b&gt;new&lt;/b&gt; case …")
+	post("/p/demo/comments", url.Values{"text": {"Newer one"}}, "")
+	get("/", 200, "+1 more")
+	get("/p/demo/files/main/PLAN.md", 200, "plan") // not on file pages
+	for _, c := range e.srv.Store.Comments("demo") {
+		post("/p/demo/comments/"+c.ID+"/delete", nil, "")
+	}
+	if cs := e.srv.Store.Comments("demo"); len(cs) != 0 {
+		t.Fatalf("after delete: %+v", cs)
+	}
+	get("/", 200, "Add a comment")
+	if resp := post("/p/nope/comments", url.Values{"text": {"x"}}, ""); resp.StatusCode != 404 {
+		t.Fatal("comment on a missing project", resp.StatusCode)
+	}
 	get("/p/nope", 404, "")
 	pwIs := func(pw string) bool {
 		ok := false

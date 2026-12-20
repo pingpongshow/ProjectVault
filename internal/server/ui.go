@@ -39,10 +39,23 @@ var funcs = template.FuncMap{
 		}
 		return s
 	},
-	"ago":  ago,
-	"unix": func(t int64) string { return ago(time.Unix(t, 0)) },
-	"join": strings.Join,
-	"esc":  url.PathEscape,
+	"ago": ago,
+	// clip gives a comment's first line, cut to n characters, for the list.
+	"clip": func(n int, s string) string {
+		s, _, more := strings.Cut(strings.TrimSpace(s), "\n")
+		r := []rune(strings.TrimSpace(s))
+		if len(r) > n {
+			return string(r[:n-1]) + "…"
+		}
+		if more {
+			return string(r) + " …"
+		}
+		return string(r)
+	},
+	"stamp": func(t time.Time) string { return t.Local().Format("2 Jan 2006, 15:04") },
+	"unix":  func(t int64) string { return ago(time.Unix(t, 0)) },
+	"join":  strings.Join,
+	"esc":   url.PathEscape,
 	"crumbs": func(p string) [][2]string {
 		var out [][2]string
 		if p == "" {
@@ -212,6 +225,8 @@ func (s *Server) uiRoutes() {
 	m.HandleFunc("GET /p/{name}", s.owner(s.filesPage))
 	m.HandleFunc("GET /p/{name}/files/{rev}/{path...}", s.owner(s.filesPage))
 	m.HandleFunc("GET /p/{name}/raw/{rev}/{path...}", s.owner(s.rawFile))
+	m.HandleFunc("POST /p/{name}/comments", s.owner(s.addComment))
+	m.HandleFunc("POST /p/{name}/comments/{id}/delete", s.owner(s.deleteComment))
 	m.HandleFunc("GET /p/{name}/history", s.owner(s.historyPage))
 	m.HandleFunc("GET /p/{name}/commit/{rev}", s.owner(s.commitPage))
 	m.HandleFunc("GET /p/{name}/changes", s.owner(s.changesPage))
@@ -314,6 +329,8 @@ type projectRow struct {
 	Changed   int
 	Checkouts []store.Checkout
 	Conflicts int
+	Latest    *store.Comment // the owner's newest comment, if any
+	More      int            // how many older comments there are
 }
 
 func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
@@ -325,6 +342,9 @@ func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		row := projectRow{Name: n, Last: st.LastTime, LastLine: st.LastLine, Changed: len(st.Changed), Checkouts: s.openCheckouts(n)}
+		if cs := s.Store.Comments(n); len(cs) > 0 {
+			row.Latest, row.More = &cs[0], len(cs)-1
+		}
 		for _, c := range row.Checkouts {
 			if c.State == store.Conflict {
 				row.Conflicts++
@@ -348,6 +368,33 @@ func (s *Server) newProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/p/"+url.PathEscape(name)+"/work", http.StatusSeeOther)
 }
 
+// ---- comments: the owner's notes about a project, kept in the state file
+
+func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
+	_, name, ok := s.repoOr404(w, r)
+	if !ok {
+		return
+	}
+	to := "/p/" + url.PathEscape(name) + "#comments"
+	if _, err := s.Store.AddComment(name, r.FormValue("text")); err != nil {
+		back(w, r, "/p/"+url.PathEscape(name), err.Error())
+		return
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
+	_, name, ok := s.repoOr404(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteComment(name, r.PathValue("id")); err != nil {
+		back(w, r, "/p/"+url.PathEscape(name), err.Error())
+		return
+	}
+	http.Redirect(w, r, "/p/"+url.PathEscape(name)+"#comments", http.StatusSeeOther)
+}
+
 // ---- files
 
 type entry struct {
@@ -358,10 +405,13 @@ type entry struct {
 
 type filesData struct {
 	Rev, Path string
-	Head      bool
-	Entries   []entry
-	File      *fileView
-	Empty     bool
+	// Top is the project's top folder, where its comments are shown.
+	Top      bool
+	Comments []store.Comment
+	Head     bool
+	Entries  []entry
+	File     *fileView
+	Empty    bool
 }
 
 type fileView struct {
@@ -395,7 +445,10 @@ func (s *Server) filesPage(w http.ResponseWriter, r *http.Request) {
 	if rev == "" {
 		rev = vault.Branch(repo)
 	}
-	data := filesData{Rev: rev, Path: p, Head: rev == vault.Branch(repo)}
+	data := filesData{Rev: rev, Path: p, Head: rev == vault.Branch(repo), Top: p == ""}
+	if data.Top {
+		data.Comments = s.Store.Comments(name)
+	}
 	pg := page{Title: name, Project: name, Tab: "files", Data: &data, Flash: r.URL.Query().Get("flash")}
 	if !validRev(rev) || strings.Contains(p, "..") {
 		http.NotFound(w, r)

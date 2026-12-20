@@ -15,6 +15,9 @@ files included, and publishes a filtered copy to GitHub.
   never go public. The same history always gives the same public commits, so
   GitHub only ever gets fast-forward pushes. A check before each push looks for
   keys, tokens, addresses, emails and your own private words.
+- **Comments.** Notes about a project, written on its page in the web UI and
+  shown there and in the project list. They are kept in the server's state file,
+  not in the project's history, so they never go public.
 
 ## Run it
 

@@ -74,6 +74,78 @@ type State struct {
 	Checkouts    []*Checkout          `json:"checkouts"`
 	PrivateWords []string             `json:"private_words"`
 	GitHubToken  string               `json:"github_token,omitempty"`
+	// Comments are the owner's notes about each project, by project name.
+	// They live only in this file, never in a project's history, so they
+	// can't reach GitHub.
+	Comments map[string][]Comment `json:"comments,omitempty"`
+}
+
+// Comment is one note the owner wrote about a project.
+type Comment struct {
+	ID   string    `json:"id"`
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
+}
+
+// MaxComment is the longest comment kept, in bytes.
+const MaxComment = 10000
+
+// ErrEmptyComment and ErrLongComment refuse a comment that can't be kept.
+var (
+	ErrEmptyComment = errors.New("the comment is empty")
+	ErrLongComment  = fmt.Errorf("the comment is longer than %d characters", MaxComment)
+)
+
+// AddComment keeps a new comment on project, newest last.
+func (s *Store) AddComment(project, text string) (Comment, error) {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	switch {
+	case text == "":
+		return Comment{}, ErrEmptyComment
+	case len(text) > MaxComment:
+		return Comment{}, ErrLongComment
+	}
+	c := Comment{ID: RandomID(9), Text: text, At: time.Now().UTC()}
+	err := s.Update(func(st *State) error {
+		if st.Comments == nil {
+			st.Comments = map[string][]Comment{}
+		}
+		st.Comments[project] = append(st.Comments[project], c)
+		return nil
+	})
+	return c, err
+}
+
+// DeleteComment removes one of project's comments; a missing one is no error.
+func (s *Store) DeleteComment(project, id string) error {
+	return s.Update(func(st *State) error {
+		cs := st.Comments[project]
+		for i, c := range cs {
+			if c.ID == id {
+				cs = append(cs[:i:i], cs[i+1:]...)
+				break
+			}
+		}
+		if len(cs) == 0 {
+			delete(st.Comments, project)
+		} else {
+			st.Comments[project] = cs
+		}
+		return nil
+	})
+}
+
+// Comments returns a copy of project's comments, newest first.
+func (s *Store) Comments(project string) []Comment {
+	var out []Comment
+	s.View(func(st *State) {
+		cs := st.Comments[project]
+		out = make([]Comment, 0, len(cs))
+		for i := len(cs) - 1; i >= 0; i-- {
+			out = append(out, cs[i])
+		}
+	})
+	return out
 }
 
 // Store is the state file.

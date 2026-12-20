@@ -48,3 +48,11 @@ ul.paths { list-style:none; padding:0; margin:.4rem 0; columns:2; } ul.paths li 
 details > summary { cursor:pointer; font-weight:500; }
 .pending { background:var(--private); padding:.4rem .6rem; border-radius:6px; }
 pre.copy { cursor:copy; }
+.comments h2 { margin:0 0 .6rem; font-size:1.05em; }
+.comments textarea { font-family:inherit; font-size:inherit; }
+.comment { border-top:1px solid var(--line); padding:.6rem 0 .2rem; }
+.comment-head { display:flex; justify-content:space-between; align-items:center; gap:.6rem; font-size:.85em; }
+.comment-head form { margin:0; }
+.comment-text { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:.2rem; }
+.comment-cell { max-width:28rem; }
+.comment-latest { color:inherit; }

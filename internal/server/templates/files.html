@@ -1,5 +1,23 @@
 {{define "body"}}
 {{with .Data}}
+{{if .Top}}
+<section class="box comments" id="comments">
+<h2>Comments</h2>
+<form method="post" action="/p/{{esc $.Project}}/comments">
+  <textarea name="text" rows="3" maxlength="10000" placeholder="Write a comment about this project" required></textarea>
+  <p class="row"><button>Add comment</button> <span class="muted">Kept on the server only; never published.</span></p>
+</form>
+{{range .Comments}}
+<div class="comment">
+  <div class="comment-head">
+    <span class="muted" title="{{stamp .At}}">{{ago .At}}</span>
+    <form method="post" action="/p/{{esc $.Project}}/comments/{{esc .ID}}/delete" data-confirm="Delete this comment?"><button class="link">Delete</button></form>
+  </div>
+  <div class="comment-text">{{.Text}}</div>
+</div>
+{{end}}
+</section>
+{{end}}
 {{if .Empty}}<p class="muted">No commits yet. Check it out with <code>projectvault checkout {{$.Project}}</code>, or put files in its folder on the share and save a version under Changes.</p>{{else}}
 <p class="crumbs">
   <a href="/p/{{esc $.Project}}/files/{{esc .Rev}}/">{{$.Project}}</a>
