@@ -231,6 +231,7 @@ func (s *Server) uiRoutes() {
 	m.HandleFunc("GET /{$}", s.owner(s.projectsPage))
 	m.HandleFunc("POST /new", s.owner(s.newProject))
 	m.HandleFunc("GET /settings", s.owner(s.settingsPage))
+	m.HandleFunc("GET /settings/delete", s.owner(s.deletePage))
 	m.HandleFunc("POST /settings/{what}", s.owner(s.settingsPost))
 	m.HandleFunc("GET /search", s.owner(s.searchPage))
 	m.HandleFunc("GET /p/{name}", s.owner(s.overviewPage))
@@ -1137,6 +1138,8 @@ type settingsData struct {
 	Devices  []store.Device
 	Words    string
 	HasToken bool
+	Projects []string
+	Deleted  []store.Deleted
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
@@ -1163,6 +1166,8 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	})
+	d.Projects, _ = s.V.Names()
+	d.Deleted = s.V.Deleted()
 	d.Running = Running()
 	sort.Slice(d.Health, func(i, j int) bool { return d.Health[i].Name < d.Health[j].Name })
 	s.render(w, "settings", page{Title: "Settings", Data: d, Flash: r.URL.Query().Get("flash")})
@@ -1172,6 +1177,12 @@ func (s *Server) settingsPost(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("what") {
 	case "run":
 		s.checksPost(w, r)
+	case "delete":
+		s.deletePost(w, r)
+	case "restore":
+		s.restorePost(w, r)
+	case "purge":
+		s.purgePost(w, r)
 	case "approve":
 		if err := s.ApproveDevice(r.FormValue("code")); err != nil {
 			back(w, r, "/settings", err.Error())

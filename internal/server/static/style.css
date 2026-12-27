@@ -43,6 +43,7 @@ input, select, textarea { font:inherit; color:inherit; background:var(--bg); bor
 textarea { font-family:var(--mono); font-size:.88em; width:100%; }
 button, .button { font:inherit; cursor:pointer; background:var(--accent); color:#fff; border:0; border-radius:6px; padding:.4rem .9rem; display:inline-block; }
 button.quiet, .button.quiet { background:transparent; color:var(--accent); border:1px solid var(--line); }
+button.danger { background:var(--bad); }
 button.link { background:none; color:var(--accent); padding:0; }
 label.check { display:flex; gap:.3rem; align-items:center; }
 ul.paths { list-style:none; padding:0; margin:.4rem 0; columns:2; } ul.paths li { padding:.1rem .3rem; }

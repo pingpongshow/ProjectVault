@@ -695,14 +695,14 @@ func (v *Vault) Since(name, base string) (int, error) {
 
 // CommitFile writes one file in a project and commits only that file.
 func (v *Vault) CommitFile(name, path string, text []byte, message string) error {
-	r, err := v.Repo(name)
-	if err != nil {
-		return err
-	}
 	if path == "" || strings.Contains(path, "..") || filepath.IsAbs(path) {
 		return fmt.Errorf("bad path %q", path)
 	}
 	defer v.Lock(name)()
+	r, err := v.Repo(name) // under the lock: it may have been deleted meanwhile
+	if err != nil {
+		return err
+	}
 	full := filepath.Join(r.Dir, filepath.FromSlash(path))
 	if err := os.MkdirAll(filepath.Dir(full), 0o775); err != nil {
 		return err

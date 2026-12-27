@@ -25,6 +25,27 @@
   {{if .Health}}<ul>{{range .Health}}<li><a href="/p/{{esc .Name}}">{{.Name}}</a>: {{.Meta.Health.Msg}} <span class="muted small">({{ago .Meta.Health.At}})</span></li>{{end}}</ul>{{end}}
   <form method="post" action="/settings/run"><button class="quiet" {{if .Running}}disabled{{end}}>Run now</button></form>
 </section>
+<section class="box" id="delete">
+  <h2>Delete a project</h2>
+  <p class="muted">Takes a project off the server. The next page shows what it holds and asks for its name. Until you delete it for good, it can be restored. GitHub isn't touched.</p>
+  {{if .Projects}}<form method="get" action="/settings/delete" class="row">
+    <select name="name" aria-label="Project" required><option value="">Choose a project</option>{{range .Projects}}<option>{{.}}</option>{{end}}</select>
+    <button class="quiet">Delete…</button>
+  </form>{{else}}<p class="muted">No projects.</p>{{end}}
+  {{if .Deleted}}
+  <h3>Deleted projects</h3>
+  <table class="list"><tbody>
+  {{range .Deleted}}
+  <tr><td><b>{{.Name}}</b></td><td class="muted">deleted {{ago .At}}{{with .Meta}}{{if .Size}} · {{size .Size}}{{end}}{{end}}{{if .Purging}} · <span class="warn">partly removed: delete it for good again to finish</span>{{end}}</td>
+  <td><div class="row tight">
+    {{if not .Purging}}<form method="post" action="/settings/restore"><input type="hidden" name="id" value="{{.ID}}"><button class="quiet">Restore</button></form>{{end}}
+    <form method="post" action="/settings/purge" data-confirm="Delete {{.Name}} for good? Its files and whole history are removed from the server. This can't be undone."><input type="hidden" name="id" value="{{.ID}}"><button class="danger">Delete for good</button></form>
+  </div></td></tr>
+  {{end}}
+  </tbody></table>
+  <p class="muted small">They still take up space until deleted for good.</p>
+  {{end}}
+</section>
 <section class="box" id="github">
   <h2>GitHub token</h2>
   <p class="muted">A fine-grained token with Contents read and write on the repositories you publish to. It's kept on the server and never shown again.</p>

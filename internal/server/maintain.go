@@ -124,6 +124,10 @@ func (s *Server) checkProject(ctx context.Context, name string, now time.Time, f
 		}
 	}
 	gh := s.askGitHub(ctx, r)
+	defer s.V.Lock(name)()
+	if _, err := s.V.Repo(name); err != nil {
+		return // deleted meanwhile
+	}
 	_ = s.Store.EditMeta(name, func(m *store.Meta) {
 		m.Size, m.SizeAt = size, now
 		m.Health, m.FullAt, m.CheckedRefs = health, fullAt, checked

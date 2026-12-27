@@ -81,6 +81,8 @@ type State struct {
 	// Projects holds what the server knows about each project besides its
 	// history: description, status, size, health, GitHub state.
 	Projects map[string]*Meta `json:"projects,omitempty"`
+	// Deleted are the projects the owner deleted, oldest first.
+	Deleted []*Deleted `json:"deleted,omitempty"`
 }
 
 // Project statuses. "" reads as active.

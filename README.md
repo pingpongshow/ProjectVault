@@ -41,7 +41,7 @@ does the storing, and ProjectVault is a thin layer on top.
   web page; or use plain git.
 - **Nothing handed back is lost.** Work comes back under refs of its own and
   moves `main` only through a return; nothing pushed is ever deleted or
-  replaced. If a return clashes with other changes, it is kept and marked as a
+  replaced, unless you delete the whole project yourself. If a return clashes with other changes, it is kept and marked as a
   conflict to sort out.
 - **The server's copy is kept byte for byte.** Line endings are never rewritten,
   and nothing is committed unless you save a version or a return needs it.
@@ -73,7 +73,12 @@ does the storing, and ProjectVault is a thin layer on top.
   added, changed and removed, the new commits, the whole diff) before you press
   Publish.
 - **Settings:** the devices signed in, the GitHub token, your private words, the
-  password, and the daily checks.
+  password, the daily checks, and deleting projects.
+- **Deleting a project** (from Settings or its own page) asks you to type its name,
+  then moves it to `/data/deleted`, history, comments and all. Settings lists the
+  deleted projects: **Restore** puts one back as it was, **Delete for good** frees the
+  space and can't be undone. Only the signed-in owner can delete; the `projectvault`
+  command can't. The repository on GitHub isn't touched.
 
 Comments, descriptions and statuses are kept in the server's state file, not in
 the projects' history, so they never go public.
@@ -106,7 +111,7 @@ an app in the list; `packaging/projectvault.toml` is its entry.
 
 | Setting | Default | |
 |---|---|---|
-| `PV_DATA` | `/data` | projects in `projects/`, the app's state in `projectvault.json` |
+| `PV_DATA` | `/data` | projects in `projects/`, deleted ones in `deleted/`, the app's state in `projectvault.json` |
 | `PV_LISTEN` | `:7700` | |
 | `PV_PUBLISH_NAME`, `PV_PUBLISH_EMAIL` | the GitHub noreply identity | on every public commit and the server's own commits |
 | `PV_SHARE_URL` | | where the projects folder is on the network, shown on each project's page |

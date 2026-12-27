@@ -1,0 +1,17 @@
+{{define "body"}}
+{{with .Data}}
+<section class="box">
+  <h2>Delete this project</h2>
+  <p>This takes {{$.Project}} off the server: {{.Commits}} commit(s), all its files{{if .Comments}} and {{.Comments}} comment(s){{end}}{{if .Meta.Size}}, {{size .Meta.Size}} in all{{end}}. It is kept under Deleted projects in Settings, where you can restore it or delete it for good.</p>
+  {{if .Checkouts}}<p class="warn">It is checked out on {{range $i, $c := .Checkouts}}{{if $i}}, {{end}}{{$c.Device}}{{end}}. Work there that wasn't handed back stays on that computer, but can't be returned unless you restore the project.</p>{{end}}
+  {{if .Changed}}<p class="warn">It has {{.Changed}} unsaved edit(s) on the server. They are kept with it.</p>{{end}}
+  {{if .GitHub}}<p>Its repository on GitHub, <a href="{{.GitHub}}">{{.GitHub}}</a>, isn't touched.</p>{{end}}
+  <form method="post" action="/settings/delete" class="stack narrow">
+    <input type="hidden" name="name" value="{{$.Project}}">
+    <label><span>Type <b>{{$.Project}}</b> to confirm</span> <input name="confirm" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+    <p class="row"><button class="danger">Delete</button> <a class="button quiet" href="/p/{{esc $.Project}}">Cancel</a></p>
+  </form>
+  <p class="muted small">To only take it off the project list, set its status to archived instead.</p>
+</section>
+{{end}}
+{{end}}
