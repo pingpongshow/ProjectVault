@@ -102,7 +102,11 @@ type Meta struct {
 	Size   int64     `json:"size,omitempty"`
 	SizeAt time.Time `json:"size_at,omitempty"`
 	Health Check     `json:"health"`
-	GitHub GitHub    `json:"github"`
+	// FullAt is when the whole history last passed a full check; CheckedRefs
+	// sums up the branches and tags the last good check saw.
+	FullAt      time.Time `json:"full_at,omitempty"`
+	CheckedRefs string    `json:"checked_refs,omitempty"`
+	GitHub      GitHub    `json:"github"`
 	// PublishedAt is the last publish from this server that pushed.
 	PublishedAt time.Time `json:"published_at,omitempty"`
 }

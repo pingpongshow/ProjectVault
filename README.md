@@ -80,9 +80,18 @@ the projects' history, so they never go public.
 
 ## Daily checks
 
-Every day, and soon after it starts, the server measures each project, checks that
-its history is whole (`git fsck`) and asks GitHub about its public repository.
-**Run now** under Settings runs them at once. Backups are not ProjectVault's job:
+Every day the server measures each project, asks GitHub about its public repository
+and, if the project's branches or tags changed, checks that nothing in its history is
+missing (`git fsck --connectivity-only`). A restart doesn't repeat what was already done
+that day. **Run now** under Settings does the day's checks at once.
+
+A full check (`git fsck`) reads everything, so it is spread out: a new project gets one,
+then each project about every four weeks, on a day of its own. A project whose last check
+found a problem gets a full one every day until it passes. **Check now** on a project's
+page runs one at once. The memory a container shows after a full check is mostly file
+cache, which the system takes back when it needs it.
+
+Backups are not ProjectVault's job:
 back up its data folder (`/data` in the container) with the server's own backups.
 
 ## Run it

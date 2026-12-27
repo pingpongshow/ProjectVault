@@ -20,7 +20,7 @@
 </section>
 <section class="box" id="checks">
   <h2>Daily checks</h2>
-  <p class="muted">Every day (and soon after the server starts) ProjectVault measures each project, checks that its history is whole and asks GitHub about its public repository. Backups are left to the server itself.</p>
+  <p class="muted">Every day ProjectVault measures each project, asks GitHub about its public repository and, if its history changed, checks that nothing in it is missing. About every four weeks each project gets a full check that reads everything, on a day of its own; <b>Check now</b> on its page does that at once. Backups are left to the server itself.</p>
   <p>{{if .Running}}<b>Running now.</b> {{end}}{{if .Checked}}{{.Checked}} project(s) checked, {{size .Size}} in all. {{if .Health}}<span class="bad">{{len .Health}} with a problem:</span>{{else}}<span class="good">All whole.</span>{{end}}{{else}}Not run yet.{{end}}</p>
   {{if .Health}}<ul>{{range .Health}}<li><a href="/p/{{esc .Name}}">{{.Name}}</a>: {{.Meta.Health.Msg}} <span class="muted small">({{ago .Meta.Health.At}})</span></li>{{end}}</ul>{{end}}
   <form method="post" action="/settings/run"><button class="quiet" {{if .Running}}disabled{{end}}>Run now</button></form>
